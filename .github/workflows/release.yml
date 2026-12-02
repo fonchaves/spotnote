@@ -66,11 +66,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
 
-      - name: Scan packed tarball contents for secrets
+      - name: Scan full repository tree and packed tarball for secrets
         run: |
+          REPO_DIR="$(mktemp -d)"
           PACK_DIR="$(mktemp -d)"
           TARBALL_DIR="$(mktemp -d)"
-          trap 'rm -rf "$PACK_DIR" "$TARBALL_DIR"' EXIT
+          trap 'rm -rf "$REPO_DIR" "$PACK_DIR" "$TARBALL_DIR"' EXIT
+          git archive HEAD | tar -x -C "$REPO_DIR"
+          gitleaks detect --no-git --source "$REPO_DIR" --redact --exit-code 1
           TARBALL="$(npm pack --pack-destination "$PACK_DIR" | tail -n 1)"
           tar -xzf "$PACK_DIR/$TARBALL" -C "$TARBALL_DIR"
           gitleaks detect --no-git --source "$TARBALL_DIR" --redact --exit-code 1
