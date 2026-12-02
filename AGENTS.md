@@ -67,9 +67,12 @@ Treat changes in these areas as high-risk and test thoroughly:
 
 ## Commits & Releases
 
-- Use **Conventional Commits** (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`) in English.
+- Use **Conventional Commits** (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`, `ci:`, `build:`) in English.
 - Do not add tool or model attribution lines to commit messages, PR descriptions, or comments.
-- **`release-please` is not configured in v1.** Releases and GitHub Packages publishing are handled manually until a release automation workflow is added. Follow Conventional Commits so `release-please` can be enabled later without history cleanup.
+- Releases are automated via `release-please` in manifest mode ([release-please-config.json](./release-please-config.json), [.release-please-manifest.json](./.release-please-manifest.json), and [.github/workflows/release.yml](./.github/workflows/release.yml)):
+  1. Pushes to `main` trigger `release-please`, which opens or updates a release PR bumping `@fonchaves/spotnote-server` (`packages/server`) and/or `@fonchaves/spotnote-widget` (`packages/widget`) according to Conventional Commits.
+  2. Merging the release PR creates the GitHub Release(s) and tags (`spotnote-server-v*`, `spotnote-widget-v*`), which triggers the `publish` job to run `npm ci`, `npm run check`, `npm run build`, and `npm publish` to `https://npm.pkg.github.com` using the built-in `GITHUB_TOKEN` (no personal tokens or extra secrets).
+  3. Only use `feat:` / `fix:` (or `feat!:` / `BREAKING CHANGE:`) for changes that affect consumers of the published packages; use `docs:`, `ci:`, `chore:`, `test:`, `refactor:`, or `build:` for repository-only changes so empty releases are not cut.
 
 ## Branching & Merging Rules for Bots
 

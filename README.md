@@ -22,9 +22,24 @@ Both packages are published privately to GitHub Packages under `@fonchaves`.
 //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
 ```
 
-Ensure `NODE_AUTH_TOKEN` (a GitHub token with `read:packages`) is set locally and in CI.
+2. Provide `NODE_AUTH_TOKEN` (a GitHub token with `read:packages`) in each environment:
 
-2. Install both packages:
+- **Local development:** export `NODE_AUTH_TOKEN` in your shell (e.g. a personal access token with `read:packages`) before running `npm install`.
+- **GitHub Actions CI:** pass `NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` to your install/build steps (after completing the one-time package access setup below).
+- **Docker builds:** mount the token as a BuildKit secret so it is never persisted in an image layer:
+
+  ```dockerfile
+  RUN --mount=type=secret,id=npm_token \
+    NODE_AUTH_TOKEN="$(cat /run/secrets/npm_token)" npm ci
+  ```
+
+  ```bash
+  docker build --secret id=npm_token,env=NODE_AUTH_TOKEN .
+  ```
+
+3. **One-time owner setup (package access):** in GitHub, open **Package settings** → **Manage Actions access** for both `@fonchaves/spotnote-widget` and `@fonchaves/spotnote-server`, and grant **Read** access to each consumer repository (`my-org/my-app`, `my-org/other-app`) so their workflows can install the packages with their own `GITHUB_TOKEN`.
+
+4. Install both packages:
 
 ```bash
 npm install @fonchaves/spotnote-widget @fonchaves/spotnote-server
