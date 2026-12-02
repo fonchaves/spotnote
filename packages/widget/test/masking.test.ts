@@ -5,6 +5,7 @@ import {
   extractMaskedElementText,
   extractMaskedHtmlExcerpt,
   REDACTED_PLACEHOLDER,
+  sanitizeUrlAttributeValue,
 } from '../src/masking.js';
 
 function setupDom(html: string) {
@@ -18,14 +19,17 @@ function must<T>(value: T | null | undefined, label = 'element'): T {
   return value;
 }
 
-describe('masking (LGPD & form field protection)', () => {
-  it('masks input attributes, live input values, checkboxes, and hidden inputs without mutating DOM', () => {
+describe('masking (LGPD, form controls, and strict attribute allowlist)', () => {
+  it('drops form values, checked, placeholders, and value-bearing ARIA on form controls without mutating DOM', () => {
     const { doc } = setupDom(`
-      <form id="profile-form">
-        <input id="email" type="email" value="initial@example.com" />
+      <form id="profile-form" data-custom="drop-me" title="drop-title">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" value="initial@example.com" placeholder="alice@example.com" aria-label="Secret email" />
         <input id="password" type="password" />
         <input id="csrf" type="hidden" value="secret-csrf-token" />
-        <input id="optin" type="checkbox" checked />
+        <input id="optin" type="checkbox" checked aria-checked="true" />
+        <input id="salary-range" type="range" value="42000" aria-valuenow="42000" aria-valuetext="R$ 42.000" />
+        <div id="custom-slider" role="slider" aria-valuenow="99" aria-valuetext="99%" aria-label="Score">99</div>
       </form>
     `);
 
@@ -35,15 +39,42 @@ describe('masking (LGPD & form field protection)', () => {
     const form = must(doc.getElementById('profile-form'));
     const excerpt = extractMaskedHtmlExcerpt(form);
 
-    assert.ok(!excerpt.includes('initial@example.com'), excerpt);
-    assert.ok(!excerpt.includes('MySuperSecretPassword!'), excerpt);
-    assert.ok(!excerpt.includes('secret-csrf-token'), excerpt);
-    assert.ok(!excerpt.includes('checked'), excerpt);
-    assert.ok(excerpt.includes(`value="${REDACTED_PLACEHOLDER}"`), excerpt);
+    for (const leaked of [
+      'initial@example.com',
+      'alice@example.com',
+      'Secret email',
+      'MySuperSecretPassword!',
+      'secret-csrf-token',
+      'checked',
+      '42000',
+      'R$ 42.000',
+      'aria-valuenow',
+      'aria-valuetext',
+      'aria-checked',
+      '99',
+      'Score',
+      'drop-me',
+      'drop-title',
+      'placeholder',
+      'value=',
+    ]) {
+      assert.ok(!excerpt.includes(leaked), `htmlExcerpt leaked "${leaked}": ${excerpt}`);
+    }
 
-    // Targeting the input directly must redact elementText too
+    // Structural allowlisted attributes remain intact
+    assert.ok(excerpt.includes('id="profile-form"'), excerpt);
+    assert.ok(excerpt.includes('for="email"'), excerpt);
+    assert.ok(excerpt.includes('id="email"'), excerpt);
+    assert.ok(excerpt.includes('type="range"'), excerpt);
+    assert.ok(excerpt.includes('role="slider"'), excerpt);
+
+    // Targeting native or ARIA form controls directly must redact elementText
     assert.equal(
       extractMaskedElementText(passwordInput as unknown as Element),
+      REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(doc.getElementById('custom-slider'))),
       REDACTED_PLACEHOLDER,
     );
 
@@ -55,12 +86,12 @@ describe('masking (LGPD & form field protection)', () => {
   it('masks textarea, select, option, and contenteditable values', () => {
     const { doc } = setupDom(`
       <div id="container">
-        <textarea id="bio">Private medical note</textarea>
+        <textarea id="bio" aria-label="Bio">Private medical note</textarea>
         <select id="account">
           <option value="acct-1" selected>Checking 9999-1</option>
           <option value="acct-2">Savings 8888-2</option>
         </select>
-        <div id="editor" contenteditable="true">Draft secret contract text</div>
+        <div id="editor" contenteditable="true" data-draft="secret">Draft secret contract text</div>
       </div>
     `);
 
@@ -74,6 +105,8 @@ describe('masking (LGPD & form field protection)', () => {
       'Savings 8888-2',
       'acct-1',
       'Draft secret contract text',
+      'data-draft',
+      'aria-label',
     ]) {
       assert.ok(!text.includes(secret), `elementText leaked "${secret}": ${text}`);
       assert.ok(!html.includes(secret), `htmlExcerpt leaked "${secret}": ${html}`);
@@ -178,13 +211,34 @@ describe('masking (LGPD & form field protection)', () => {
     }
   });
 
-  it('strips scripts, styles, comments, and sanitizes data:, mailto:, tel:, and href/src query strings before truncating', () => {
+  it('sanitizes DOM URL attributes including embedded credentials without query/fragment and drops non-allowlisted attributes', () => {
+    assert.equal(
+      sanitizeUrlAttributeValue('https://user:pass@beta.example.com/private/path'),
+      'https://beta.example.com/private/path',
+    );
+    assert.equal(
+      sanitizeUrlAttributeValue('https://user:pass@beta.example.com/reset?token=abc#frag'),
+      'https://beta.example.com/reset',
+    );
+    assert.equal(
+      sanitizeUrlAttributeValue('//user:pass@cdn.example.com/img.png'),
+      '//cdn.example.com/img.png',
+    );
+    assert.equal(sanitizeUrlAttributeValue('/invite?token=xyz#top'), '/invite');
+    assert.equal(sanitizeUrlAttributeValue('#only-fragment'), null);
+    assert.equal(sanitizeUrlAttributeValue('javascript:alert(1)'), null);
+    assert.equal(sanitizeUrlAttributeValue('mailto:alice@example.com'), 'mailto:[REDACTED]');
+    assert.equal(sanitizeUrlAttributeValue('tel:+5511999999999'), 'tel:[REDACTED]');
+    assert.equal(sanitizeUrlAttributeValue('data:image/png;base64,AAAA'), 'data:[REDACTED]');
+
     const { doc } = setupDom(`
-      <div id="rich">
+      <div id="rich" aria-label="Notifications" aria-valuenow="5" data-user-id="u_99" title="Private hover">
         <!-- internal server comment -->
         <script>window.__NEXT_DATA__ = { secret: "leaked-token" };</script>
         <style>.hidden { color: red; }</style>
-        <img src="data:image/png;base64,AAAASECRETBASE64DATA" alt="Avatar" />
+        <img src="data:image/png;base64,AAAASECRETBASE64DATA" alt="Alice Avatar" />
+        <img src="https://alice:hunter2@cdn.example.com/photo.jpg" srcset="https://alice:hunter2@cdn.example.com/photo2x.jpg 2x" />
+        <a href="https://alice:hunter2@beta.example.com/account">Account</a>
         <a href="https://beta.example.com/invite?token=secret-invite#hash">Invite</a>
         <a href="mailto:private@example.com">Email</a>
         <a href="tel:+5511999999999">Call</a>
@@ -194,25 +248,39 @@ describe('masking (LGPD & form field protection)', () => {
     `);
 
     const rich = must(doc.getElementById('rich'));
-    const text = extractMaskedElementText(rich, 80);
-    const html = extractMaskedHtmlExcerpt(rich, 400);
+    const text = extractMaskedElementText(rich, 120);
+    const html = extractMaskedHtmlExcerpt(rich, 600);
 
     assert.ok(!text.includes('leaked-token'), text);
     assert.ok(!text.includes('SENSITIVE-PII'), text);
     assert.ok(text.includes('Visible label'), text);
 
-    assert.ok(!html.includes('leaked-token'), html);
-    assert.ok(!html.includes('internal server comment'), html);
-    assert.ok(!html.includes('AAAASECRETBASE64DATA'), html);
-    assert.ok(!html.includes('secret-invite'), html);
-    assert.ok(!html.includes('#hash'), html);
-    assert.ok(!html.includes('private@example.com'), html);
-    assert.ok(!html.includes('+5511999999999'), html);
-    assert.ok(!html.includes('SENSITIVE-PII'), html);
+    for (const leaked of [
+      'leaked-token',
+      'internal server comment',
+      'AAAASECRETBASE64DATA',
+      'Alice Avatar',
+      'hunter2',
+      'srcset',
+      'secret-invite',
+      '#hash',
+      'private@example.com',
+      '+5511999999999',
+      'SENSITIVE-PII',
+      'aria-valuenow',
+      'u_99',
+      'Private hover',
+    ]) {
+      assert.ok(!html.includes(leaked), `htmlExcerpt leaked "${leaked}": ${html}`);
+    }
+
+    assert.ok(html.includes('aria-label="Notifications"'), html);
+    assert.ok(html.includes('src="https://cdn.example.com/photo.jpg"'), html);
+    assert.ok(html.includes('href="https://beta.example.com/account"'), html);
+    assert.ok(html.includes('href="https://beta.example.com/invite"'), html);
     assert.ok(html.includes(`data:${REDACTED_PLACEHOLDER}`), html);
     assert.ok(html.includes(`mailto:${REDACTED_PLACEHOLDER}`), html);
     assert.ok(html.includes(`tel:${REDACTED_PLACEHOLDER}`), html);
-    assert.ok(html.includes('href="https://beta.example.com/invite"'), html);
-    assert.ok(html.length <= 400, `Expected html length <= 400, got ${html.length}`);
+    assert.ok(html.length <= 600, `Expected html length <= 600, got ${html.length}`);
   });
 });

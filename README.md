@@ -188,7 +188,7 @@ Custom DOM events emitted by `<spotnote-widget>` (`bubbles: true, composed: true
 
 - **No screenshots** are taken.
 - **URLs** capture only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless specific query parameter names are explicitly allowlisted via `allowed-query-params`.
-- **Form fields** (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) always have their values masked to `[REDACTED]` and `checked`/`selected` stripped.
+- **Form controls & attribute allowlist:** Native form fields (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) and ARIA form roles never emit values or value-bearing ARIA attributes (`aria-valuenow`, `aria-valuetext`, etc.). Captured `htmlExcerpt` keeps only a strict structural attribute allowlist (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid*`, plus `aria-label`/`aria-labelledby` and credential/query/fragment-stripped `href`/`src` on non-form, non-masked elements) and drops all other attributes.
 - Mark any sensitive DOM container or element with `data-spotnote-mask`:
 
 ```html

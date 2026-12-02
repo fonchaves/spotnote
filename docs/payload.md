@@ -23,10 +23,11 @@ The machine-readable JSON Schema for the webhook payload is at [webhook-payload.
 - **No screenshots** are captured or transmitted.
 - **Reporter identity** contains only `reporter.userId` (the host application's internal user ID returned by `authorize(request)`), never email, name, or session tokens.
 - **URL sanitization:** By default the widget captures only `origin + pathname`, stripping embedded credentials, URL fragments (`#...`), and all query parameters so reset tokens, session credentials, or PII in query/fragment values are never captured. Host apps may explicitly allowlist safe query parameter names via `allowed-query-params` / `allowedQueryParams`.
-- **Masking** runs in the widget before any text or HTML is truncated:
-  - Form field values (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) are always replaced with `[REDACTED]`, and `checked` / `selected` attributes are stripped.
+- **Masking & strict attribute allowlist** run in the widget before any text or HTML is truncated:
+  - Form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`, and ARIA form roles such as `textbox`, `slider`, `combobox`, `checkbox`, etc.) never emit their values; non-void form controls have their text replaced with `[REDACTED]`.
   - Any element with `[data-spotnote-mask]` or inside a `[data-spotnote-mask]` ancestor has its text, children, and all attributes redacted (retaining only an empty `data-spotnote-mask` marker), and none of its attributes are embedded into CSS selectors or DOM paths.
-  - `<script>`, `<style>`, `<noscript>`, `<template>`, HTML comments, `mailto:`/`tel:`/`data:` URIs, and query/fragment portions of `href`/`src` attributes are stripped or redacted.
+  - On non-masked elements in `htmlExcerpt`, only an explicit attribute allowlist is kept (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid`, `data-test-id`, `data-test`, plus `aria-label`/`aria-labelledby` and sanitized `href`/`src` on non-form elements only). Every other attribute — including `value`, `checked`, `selected`, `placeholder`, `title`, `alt`, arbitrary `data-*`, and value-bearing ARIA attributes (`aria-valuenow`, `aria-valuetext`, etc.) — is dropped.
+  - `href`/`src` values have embedded credentials, query strings, and fragments stripped (reduced to `origin + pathname`), `data:`/`mailto:`/`tel:` URIs are redacted, and `<script>`, `<style>`, `<noscript>`, `<template>`, and HTML comments are stripped.
 - **Webhook URL confidentiality:** `webhookUrl` is read from server configuration only and is never sent to the browser or echoed in error responses.
 
 ---

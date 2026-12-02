@@ -163,7 +163,7 @@
         "htmlExcerpt": {
           "type": "string",
           "maxLength": 2000,
-          "description": "Trimmed outerHTML excerpt after masking form fields, [data-spotnote-mask] subtrees, scripts, styles, and data: URIs."
+          "description": "Trimmed outerHTML excerpt after masking form controls and [data-spotnote-mask] subtrees, filtering attributes to an explicit allowlist, stripping scripts/styles/comments, and sanitizing href/src URLs."
         },
         "boundingBox": {
           "$ref": "#/$defs/BoundingBox"

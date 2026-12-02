@@ -21,6 +21,7 @@ export {
   isInsideMaskedSubtree,
   MASK_ATTRIBUTE,
   REDACTED_PLACEHOLDER,
+  sanitizeUrlAttributeValue,
 } from './masking.js';
 export {
   buildDomPath,

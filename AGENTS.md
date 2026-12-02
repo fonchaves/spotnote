@@ -53,7 +53,8 @@ Keep both packages free of runtime dependencies; prefer platform Web APIs (`HTML
 Treat changes in these areas as high-risk and test thoroughly:
 
 1. **Privacy & LGPD masking (`packages/widget/src/masking.ts`, `packages/widget/src/selector.ts`, `packages/widget/src/capture.ts`)**:
-   - Form field values (`input`, `textarea`, `select`, `option`, `[contenteditable]`) and anything inside `[data-spotnote-mask]` (including all attributes on masked nodes and their descendants) must always be redacted before trimming.
+   - Form controls (`input`, `textarea`, `select`, `option`, `[contenteditable]`, and ARIA form roles) and anything inside `[data-spotnote-mask]` (including all attributes on masked nodes and their descendants) must always be redacted before trimming.
+   - `htmlExcerpt` must keep only the explicit attribute allowlist (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid*`, plus `aria-label`/`aria-labelledby` and credential/query/fragment-stripped `href`/`src` on non-form, non-masked elements) and drop all other attributes (including form values and value-bearing ARIA attributes).
    - Masked elements' attributes must never leak into CSS selectors or DOM paths.
    - Captured URLs must strip credentials, fragments, and all query parameters by default, keeping query params only when explicitly allowlisted by name.
    - Never capture screenshots or user PII.

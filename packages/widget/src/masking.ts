@@ -5,6 +5,40 @@ export const DEFAULT_MAX_HTML_EXCERPT_LENGTH = 1_000;
 
 const STRIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
 const FORM_VALUE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+const ARIA_FORM_ROLES = new Set([
+  'textbox',
+  'searchbox',
+  'combobox',
+  'listbox',
+  'slider',
+  'spinbutton',
+  'checkbox',
+  'radio',
+  'switch',
+  'progressbar',
+  'meter',
+  'scrollbar',
+]);
+
+/** Structural attributes allowed on non-masked nodes in captured HTML excerpts. */
+const BASE_ALLOWED_ATTRIBUTES = new Set([
+  'id',
+  'class',
+  'role',
+  'type',
+  'name',
+  'for',
+  'data-testid',
+  'data-test-id',
+  'data-test',
+]);
+
+/** Labeling attributes allowed only on non-masked, non-form elements. */
+const NON_FORM_ALLOWED_ATTRIBUTES = new Set(['aria-label', 'aria-labelledby']);
+
+/** URL attributes allowed only on non-masked, non-form elements after sanitization. */
+const URL_ALLOWED_ATTRIBUTES = new Set(['href', 'src']);
+
 const COMMENT_NODE_TYPE = 8;
 const ELEMENT_NODE_TYPE = 1;
 
@@ -21,18 +55,24 @@ export function isContentEditableElement(element: Element): boolean {
   return htmlEl.isContentEditable === true;
 }
 
+function isAriaFormControl(element: Element): boolean {
+  const role = element.getAttribute('role')?.trim().toLowerCase();
+  return role !== undefined && ARIA_FORM_ROLES.has(role);
+}
+
 export function isFormFieldElement(element: Element): boolean {
   if (FORM_VALUE_TAGS.has(element.tagName.toUpperCase())) {
     return true;
   }
-  return isContentEditableElement(element);
+  if (isContentEditableElement(element)) {
+    return true;
+  }
+  return isAriaFormControl(element);
 }
 
 /**
  * Build a minimal redacted shell for any element inside `[data-spotnote-mask]`.
- * Strips all attributes (including id, name, value, placeholder, data-*, aria-label,
- * title, href, src, class, and any value on data-spotnote-mask itself) so user-derived
- * attribute values can never bypass masking.
+ * Strips all attributes so user-derived attribute values can never bypass masking.
  */
 function buildMaskedShell(element: Element): Element {
   const doc = element.ownerDocument;
@@ -50,8 +90,19 @@ function redactMaskedNodeInPlace(cloneEl: Element): void {
   cloneEl.textContent = REDACTED_PLACEHOLDER;
 }
 
-function sanitizeUrlAttributeValue(rawValue: string): string {
+/**
+ * Sanitize an `href` or `src` attribute value for captured HTML excerpts:
+ * - Redacts `data:`, `mailto:`, and `tel:` URIs.
+ * - Reduces `http:`/`https:` and protocol-relative URLs to origin/host + pathname
+ *   with no userinfo (credentials), query string, or fragment.
+ * - Strips query/fragment from relative paths, dropping empty/fragment-only values.
+ * - Drops unknown or unsafe schemes (e.g. `javascript:`).
+ */
+export function sanitizeUrlAttributeValue(rawValue: string): string | null {
   const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return null;
+  }
   if (/^data:/i.test(trimmed)) {
     return `data:${REDACTED_PLACEHOLDER}`;
   }
@@ -59,42 +110,69 @@ function sanitizeUrlAttributeValue(rawValue: string): string {
     const scheme = trimmed.split(':', 1)[0]?.toLowerCase() ?? 'mailto';
     return `${scheme}:${REDACTED_PLACEHOLDER}`;
   }
-  if (trimmed.includes('?') || trimmed.includes('#')) {
+  if (trimmed.startsWith('//')) {
     try {
-      const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
-      const parsed = new URL(trimmed, 'http://spotnote.invalid');
-      if (hasScheme && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return trimmed.split(/[?#]/, 1)[0] ?? '';
-      }
-      return hasScheme ? `${parsed.origin}${parsed.pathname}` : parsed.pathname;
+      const parsed = new URL(`https:${trimmed}`);
+      return `//${parsed.host}${parsed.pathname}`;
     } catch {
-      return trimmed.split(/[?#]/, 1)[0] ?? '';
+      return null;
     }
   }
-  return rawValue;
-}
-
-function sanitizeAttributeValues(element: Element): void {
-  for (const attr of Array.from(element.attributes)) {
-    const lowerName = attr.name.toLowerCase();
-    if (lowerName === 'src' || lowerName === 'href') {
-      const sanitized = sanitizeUrlAttributeValue(attr.value);
-      if (sanitized !== attr.value) {
-        element.setAttribute(attr.name, sanitized);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
       }
+      // URL.origin excludes embedded username/password credentials.
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return null;
     }
   }
+
+  // Relative URL: drop query and fragment components.
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0]?.trim() ?? '';
+  if (!withoutQueryOrHash) {
+    return null;
+  }
+  // Guard against schemeless userinfo-like strings (e.g. "user:pass@host/path").
+  if (withoutQueryOrHash.includes('@')) {
+    return null;
+  }
+  return withoutQueryOrHash;
 }
 
-function sanitizeInputElement(cloneEl: Element, liveEl?: Element): void {
-  const liveInput = liveEl as HTMLInputElement | undefined;
-  const hasLiveValue = typeof liveInput?.value === 'string' && liveInput.value.length > 0;
-  const hasAttrValue = cloneEl.hasAttribute('value');
-  if (hasAttrValue || hasLiveValue) {
-    cloneEl.setAttribute('value', REDACTED_PLACEHOLDER);
+/**
+ * Filter element attributes against the strict allowlist.
+ * Every attribute not explicitly allowlisted (including form values, placeholders,
+ * value-bearing ARIA attributes like aria-valuenow/aria-valuetext, arbitrary data-*,
+ * title, alt, inline styles, and event handlers) is dropped.
+ */
+function filterAllowedAttributes(cloneEl: Element, isFormControl: boolean): void {
+  for (const attr of Array.from(cloneEl.attributes)) {
+    const lowerName = attr.name.toLowerCase();
+
+    if (BASE_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      continue;
+    }
+
+    if (!isFormControl && NON_FORM_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      continue;
+    }
+
+    if (!isFormControl && URL_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      const sanitized = sanitizeUrlAttributeValue(attr.value);
+      if (sanitized === null) {
+        cloneEl.removeAttribute(attr.name);
+      } else if (sanitized !== attr.value) {
+        cloneEl.setAttribute(attr.name, sanitized);
+      }
+      continue;
+    }
+
+    cloneEl.removeAttribute(attr.name);
   }
-  cloneEl.removeAttribute('checked');
-  cloneEl.removeAttribute('aria-valuetext');
 }
 
 function sanitizeCloneNode(cloneEl: Element, liveEl?: Element): void {
@@ -105,27 +183,16 @@ function sanitizeCloneNode(cloneEl: Element, liveEl?: Element): void {
     return;
   }
 
-  sanitizeAttributeValues(cloneEl);
+  // Detect form controls BEFORE filtering attributes (e.g. contenteditable / role).
+  const isFormControl =
+    isFormFieldElement(cloneEl) || (liveEl ? isFormFieldElement(liveEl) : false);
+  filterAllowedAttributes(cloneEl, isFormControl);
 
   if (tag === 'INPUT') {
-    sanitizeInputElement(cloneEl, liveEl);
     return;
   }
 
-  if (tag === 'TEXTAREA') {
-    cloneEl.removeAttribute('value');
-    cloneEl.textContent = REDACTED_PLACEHOLDER;
-    return;
-  }
-
-  if (tag === 'SELECT' || tag === 'OPTION') {
-    cloneEl.removeAttribute('value');
-    cloneEl.removeAttribute('selected');
-    cloneEl.textContent = REDACTED_PLACEHOLDER;
-    return;
-  }
-
-  if (isContentEditableElement(cloneEl)) {
+  if (isFormControl) {
     cloneEl.textContent = REDACTED_PLACEHOLDER;
     return;
   }
@@ -166,8 +233,9 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 /**
- * Create a sanitized detached clone of an element with all form field values
- * and `[data-spotnote-mask]` subtrees redacted. Never mutates the live DOM.
+ * Create a sanitized detached clone of an element with all form field values,
+ * `[data-spotnote-mask]` subtrees, and non-allowlisted attributes removed.
+ * Never mutates the live DOM.
  */
 export function createSanitizedClone(element: Element): Element {
   if (isInsideMaskedSubtree(element)) {
@@ -200,8 +268,9 @@ export function extractMaskedElementText(
 }
 
 /**
- * Extract a trimmed outerHTML excerpt after masking all sensitive content and
- * form field values. Masking always runs before truncation.
+ * Extract a trimmed outerHTML excerpt after masking all sensitive content,
+ * form field values, and non-allowlisted attributes. Masking always runs
+ * before truncation.
  */
 export function extractMaskedHtmlExcerpt(
   element: Element,
