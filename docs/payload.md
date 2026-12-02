@@ -26,8 +26,9 @@ The machine-readable JSON Schema for the webhook payload is at [webhook-payload.
 - **Safe-by-default capture & strict attribute allowlist** run in the widget before any text or HTML is truncated:
   - Structure is captured first: `tag`, optional `role`, sanitized `ariaLabel`, `testId`, `route`, `url`, `selector`, `domPath`, `boundingBox`, `viewport`, and `build`.
   - Form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`, and ARIA form roles such as `textbox`, `slider`, `combobox`, `checkbox`, etc.) never emit their values; non-void form controls have their text replaced with `[REDACTED]`.
-  - Email addresses, CPFs, CNPJs, phone numbers, and payment card-like digit sequences are redacted with `[REDACTED]` by default in `elementText`, `htmlExcerpt`, `ariaLabel`, and excluded from selectors/DOM paths.
-  - Long free-text blocks (> 80 characters) are replaced with `[REDACTED]` by default, retaining only short static UI labels.
+  - Email addresses, CPFs, CNPJs, phone numbers, `dd/mm/yyyy` dates, and payment card-like digit sequences are redacted with `[REDACTED]` by default in `elementText`, `htmlExcerpt`, `ariaLabel`, URLs, and excluded from selectors/DOM paths.
+  - Long free-text blocks (> 80 characters) and cumulative text exceeding the `htmlExcerpt` text budget (160 characters) are replaced with `[REDACTED]` by default, retaining only short static UI labels.
+  - **Defense in depth on the server:** Before forwarding to `SPOTNOTE_WEBHOOK_URL`, the server re-sanitizes `context.url` and `context.route` (stripping fragments, credentials, and non-allowlisted query parameters) and applies PII pattern redaction to `url`, `route`, `selector`, `domPath`, `elementText`, `htmlExcerpt`, `ariaLabel`, and `testId`.
   - Optional `[data-spotnote-mask]` containers unconditionally redact all text, children, and attributes (retaining only an empty `data-spotnote-mask` marker), and exclude all attributes from CSS selectors, DOM paths, and structural fields.
   - On non-masked elements in `htmlExcerpt`, only an explicit attribute allowlist is kept (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid`, `data-test-id`, `data-test`, plus sanitized `aria-label`/`aria-labelledby` and sanitized `href`/`src` on non-form elements only). Every other attribute is dropped.
   - `href`/`src` values have embedded credentials, query strings, and fragments stripped, `data:`/`mailto:`/`tel:` URIs are redacted, and `<script>`, `<style>`, `<noscript>`, `<template>`, and HTML comments are stripped.
@@ -43,11 +44,12 @@ Response (`200 OK`, `Cache-Control: no-store`, `Vary: Cookie, Authorization`):
 
 ```json
 {
-  "enabled": true
+  "enabled": true,
+  "subject": "a1b2c3d4e5f60718"
 }
 ```
 
-Returns `{ "enabled": false }` for signed-out users and signed-in users who are not enabled in Spotnote's SQLite store.
+When enabled, `subject` is an opaque non-PII HMAC hash of `(project, user.id)` used to isolate failed-batch `localStorage` entries per signed-in user. Returns `{ "enabled": false }` (without `subject`) for signed-out users and signed-in users who are not enabled in Spotnote's SQLite store.
 
 ---
 

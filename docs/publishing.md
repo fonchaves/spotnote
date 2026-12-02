@@ -91,8 +91,8 @@ After the `v0.3.0` release workflow succeeds via OIDC:
 
 ## Leak Precautions
 
-Every PR and every publish run enforces three independent layers to keep private or accidental files out of the public npm tarball:
+Every PR (`ci.yml`) and every publish run (`release.yml`) enforces three independent layers to keep private or accidental files out of the public npm tarball:
 
 1. **Explicit `files` allowlist** in `package.json` (`dist`, `LICENSE`, `README.md`, plus `package.json`), with source maps disabled (`sourceMap: false`, `declarationMap: false`).
 2. **Pack-content gate (`scripts/check-pack.mjs` / `npm run check:pack`)**: inspects `npm pack --dry-run --json` and fails on any env file (`.env*`), SQLite/database file (`*.sqlite*`, `*.db*`), key/certificate/credential file (`*.pem`, `*.key`, `.npmrc`, etc.), test or fixture file, source map (`*.map`), repository-only directory (`src/`, `scripts/`, `examples/`, `docs/`, `.github/`), or any file outside the `dist/*.{js,d.ts}` + root allowlist.
-3. **Secret scanning (`gitleaks`)**: runs over both the GitHub repository and the extracted npm tarball before `npm publish` is called; any finding fails the job.
+3. **Secret scanning (`gitleaks`, pinned by SHA)**: `ci.yml` scans PR and `main` commits with `gitleaks/gitleaks-action`, and `release.yml` additionally scans both the full tracked repository tree (`git archive HEAD`) and the extracted npm tarball before `npm publish` is called; any finding fails the job.

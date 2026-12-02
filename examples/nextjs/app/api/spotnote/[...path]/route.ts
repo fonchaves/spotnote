@@ -4,6 +4,7 @@ import { createSpotnote } from '@fonchaves/spotnote/next';
 interface SessionUser {
   id: string;
   email: string;
+  emailVerified: boolean;
   role: 'admin' | 'member';
 }
 
@@ -15,7 +16,8 @@ export const { GET, POST } = createSpotnote({
   project: process.env.SPOTNOTE_PROJECT ?? 'my-app',
   async getUser(request) {
     const user = await getSessionUser(request);
-    if (!user) {
+    // Return only a verified email address; return null otherwise.
+    if (!user?.emailVerified) {
       return null;
     }
     return {

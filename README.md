@@ -44,7 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 ### Step 3: Add the catch-all route (`app/api/spotnote/[...path]/route.ts`)
 
-Provide only `project` and a tiny `getUser(request)` adapter returning `{ id, email, isAdmin }` or `null`:
+Provide only `project` and a tiny `getUser(request)` adapter returning `{ id, email, isAdmin }` or `null`. Because Spotnote authorizes users by email, **return only a verified email address; return `null` otherwise**:
 
 ```ts
 import { createSpotnote } from '@fonchaves/spotnote/next';
@@ -54,7 +54,7 @@ export const { GET, POST } = createSpotnote({
   project: 'my-app',
   async getUser(request) {
     const user = await getSessionUser(request);
-    if (!user) {
+    if (!user || !user.emailVerified) {
       return null;
     }
     return {
@@ -134,7 +134,7 @@ Removing Spotnote from a host app takes the same small footprint:
 
 1. Delete `app/api/spotnote/[...path]/route.ts`.
 2. Remove `<Spotnote />` (and its import) from `app/layout.tsx`.
-3. Run `npm uninstall @fonchaves/spotnote` and remove `SPOTNOTE_*` env vars and the `spotnote-data` Compose volume.
+3. Run `npm uninstall @fonchaves/spotnote`, remove the `/var/lib/spotnote` line from your `Dockerfile`, and remove `SPOTNOTE_*` env vars and the `spotnote-data` Compose volume.
 
 No host app database migrations, tables, or `data-spotnote-mask` edits need to be unwound.
 
@@ -178,10 +178,10 @@ When `base-path` is set (without `endpoint`), `<spotnote-widget>` checks `GET <b
 - **URL sanitization:** Captures only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless explicitly allowlisted by name via `allowedQueryParams` / `allowed-query-params`.
 - **Automatic PII & free-text protection:**
   - Native form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) and ARIA form roles never emit values or value-bearing ARIA attributes.
-  - Email addresses, CPFs, CNPJs, phone numbers, and payment card-like digit sequences are redacted with `[REDACTED]` by default in captured text, HTML excerpts, and selectors/DOM paths.
-  - Long free-text blocks (> 80 characters) are replaced with `[REDACTED]`, keeping only short static UI labels.
+  - Email addresses, CPFs, CNPJs, phone numbers, `dd/mm/yyyy` dates, and payment card-like digit sequences are redacted with `[REDACTED]` by default in captured text, HTML excerpts, URLs, and selectors/DOM paths — and re-sanitized server-side before forwarding to the webhook.
+  - Long free-text blocks (> 80 characters) and cumulative text exceeding the `htmlExcerpt` text budget (160 characters) are replaced with `[REDACTED]`, keeping only short static UI labels.
   - Captured `htmlExcerpt` keeps only a strict structural attribute allowlist (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid*`, plus sanitized `aria-label`/`aria-labelledby` and credential/query/fragment-stripped `href`/`src` on non-form, non-masked elements).
-- **Optional explicit masking:** You can still mark any container with `data-spotnote-mask` to redact its entire subtree and attributes unconditionally.
+- **Optional explicit masking (`data-spotnote-mask`):** Pattern and length heuristics cannot distinguish short unpatterned personal text (such as person names, short addresses, or currency amounts) from static UI labels. Place `data-spotnote-mask` on tables, cards, or lists displaying people or customer records to redact their entire subtree and attributes unconditionally.
 
 ---
 
