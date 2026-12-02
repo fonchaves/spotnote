@@ -77,6 +77,10 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _composerSelector = '';
   private _flashTimer: ReturnType<typeof setTimeout> | null = null;
   private _pinRafId: number | null = null;
+  private _origPushState?: History['pushState'];
+  private _origReplaceState?: History['replaceState'];
+  private _wrappedPushState?: History['pushState'];
+  private _wrappedReplaceState?: History['replaceState'];
   private _rendered = false;
 
   // Shadow DOM references
@@ -788,6 +792,29 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
     win.addEventListener('scroll', this.schedulePinReposition, true);
     win.addEventListener('resize', this.schedulePinReposition);
+    win.addEventListener('popstate', this.handleRouteChange);
+    win.addEventListener('hashchange', this.handleRouteChange);
+    if (win.history && !this._wrappedPushState) {
+      const history = win.history;
+      if (typeof history.pushState === 'function') {
+        const origPushState = history.pushState;
+        this._origPushState = origPushState;
+        this._wrappedPushState = (...args: Parameters<History['pushState']>) => {
+          Reflect.apply(origPushState, history, args);
+          this.handleRouteChange();
+        };
+        history.pushState = this._wrappedPushState;
+      }
+      if (typeof history.replaceState === 'function') {
+        const origReplaceState = history.replaceState;
+        this._origReplaceState = origReplaceState;
+        this._wrappedReplaceState = (...args: Parameters<History['replaceState']>) => {
+          Reflect.apply(origReplaceState, history, args);
+          this.handleRouteChange();
+        };
+        history.replaceState = this._wrappedReplaceState;
+      }
+    }
   }
 
   private detachLayoutListeners(): void {
@@ -797,6 +824,20 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
     win.removeEventListener('scroll', this.schedulePinReposition, true);
     win.removeEventListener('resize', this.schedulePinReposition);
+    win.removeEventListener('popstate', this.handleRouteChange);
+    win.removeEventListener('hashchange', this.handleRouteChange);
+    if (win.history) {
+      if (this._origPushState && win.history.pushState === this._wrappedPushState) {
+        win.history.pushState = this._origPushState;
+      }
+      if (this._origReplaceState && win.history.replaceState === this._wrappedReplaceState) {
+        win.history.replaceState = this._origReplaceState;
+      }
+    }
+    this._origPushState = undefined;
+    this._origReplaceState = undefined;
+    this._wrappedPushState = undefined;
+    this._wrappedReplaceState = undefined;
   }
 
   private isEventInsideWidget(event: Event): boolean {
@@ -888,6 +929,13 @@ export class SpotnoteWidget extends BaseHTMLElement {
       event.preventDefault();
       this.closeComposer();
     }
+  };
+
+  private readonly handleRouteChange = (): void => {
+    if (!this.isConnected) {
+      return;
+    }
+    this.renderAll();
   };
 
   private readonly schedulePinReposition = (): void => {

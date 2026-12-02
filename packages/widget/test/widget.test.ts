@@ -368,9 +368,9 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       'Locate, Edit, and Remove buttons are shown on the matching route',
     );
 
-    // Simulate SPA route transition while sharedNav remains connected in the DOM
+    // Simulate SPA route transition via history.pushState while sharedNav remains connected in the DOM
+    // without any scroll, resize, or explicit widget interaction
     domEnv.win.history.pushState({}, '', '/settings');
-    widget.openPanel();
 
     assert.equal(
       shadow.querySelectorAll('.sn-pin').length,
@@ -383,9 +383,8 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       'Locate button must not be shown on a different route',
     );
 
-    // Navigating back to the note route restores pin and Locate button
+    // Navigating back to the note route automatically restores pin and Locate button
     domEnv.win.history.pushState({}, '', '/dashboard');
-    widget.openPanel();
 
     assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
     assert.equal(shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length, 3);
