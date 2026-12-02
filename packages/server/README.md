@@ -7,5 +7,6 @@ Framework-agnostic Web Fetch API (`Request -> Promise<Response>`) request handle
 - Pluggable per-user `RateLimitStore` with a bounded sliding-window `MemoryRateLimitStore` default.
 - Strict payload schema validation and raw byte-size limits.
 - Forwards validated batches enriched with `reporter.userId`, `app.name`, `app.repo`, and `untrustedDataNotice` to a server-configured Orca webhook URL.
+- Requires Node.js `>=22`.
 
 See the [repository README](../../README.md) and [payload specification](../../docs/payload.md) for full integration instructions.
