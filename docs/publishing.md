@@ -6,14 +6,15 @@
 
 npm requires a package name to already exist on `npmjs.com` before a Trusted Publisher can be linked to it. Complete these steps once before merging the first v0.3 release PR:
 
-### 1. Verify npm account and `@fonchaves` scope
+### 1. Verify npm account (`lfchaves`) and `fonchaves` organization scope
 
-1. Sign in to [npmjs.com](https://www.npmjs.com/) as `fonchaves` (with two-factor authentication enabled).
-2. Confirm that the `@fonchaves` scope belongs to your npm user account (or an npm organization you own).
+1. Sign in to [npmjs.com](https://www.npmjs.com/) as **`lfchaves`** (with two-factor authentication enabled).
+2. Confirm that the **`fonchaves`** npm organization exists (`https://www.npmjs.com/org/fonchaves`) and that `lfchaves` is an **Owner** (or Admin with publish & package-settings permission) for the `@fonchaves` org scope.
+   - Public packages under an npm organization are free; ensure you pass `--access public` on the initial publish because scoped packages default to restricted access.
 
 ### 2. Perform the one-time initial publish (bootstrap the package name)
 
-Because npm does not allow pre-registering a Trusted Publisher for a package that does not yet exist on the registry, publish an initial placeholder version once from your local machine right before configuring the Trusted Publisher and merging the `v0.3.0` release PR:
+Because npm does not allow pre-registering a Trusted Publisher for a package that does not yet exist on the registry, publish an initial placeholder version once from your local machine as `lfchaves` (2FA prompt will appear during `npm login` / `npm publish`) right before configuring the Trusted Publisher and merging the `v0.3.0` release PR:
 
 ```bash
 # In a temporary empty directory (not your working clone):
@@ -31,16 +32,17 @@ cat <<'EOF' > package.json
 }
 EOF
 
-npm login
+npm login              # Sign in as lfchaves (2FA)
+npm whoami             # Verify: lfchaves
 npm publish --access public
 cd - && rm -rf /tmp/spotnote-bootstrap
 ```
 
-_(Publishing `0.0.0-placeholder` lets `release-please`'s `v0.3.0` release PR perform the very first real OIDC publish automatically once merged.)_
+_(Publishing `0.0.0-placeholder` creates `@fonchaves/spotnote` under the `fonchaves` npm org and lets `release-please`'s `v0.3.0` release PR perform the very first real OIDC publish automatically once merged.)_
 
 ### 3. Register the GitHub Actions Trusted Publisher on npm
 
-1. Open `https://www.npmjs.com/package/@fonchaves/spotnote/access` (or navigate to **@fonchaves/spotnote** → **Settings** → **Trusted Publisher**).
+1. While signed in as `lfchaves` (owner of the `fonchaves` npm org), open `https://www.npmjs.com/package/@fonchaves/spotnote/access` (or navigate to **@fonchaves/spotnote** → **Settings** → **Trusted Publisher**).
 2. Select **GitHub Actions** as the provider and fill in:
    - **Organization or user:** `fonchaves`
    - **Repository:** `spotnote`
@@ -48,7 +50,7 @@ _(Publishing `0.0.0-placeholder` lets `release-please`'s `v0.3.0` release PR per
    - **Environment name:** _(leave blank)_
 3. Click **Save**.
 
-Alternatively, configure the same trust relationship from your terminal with npm CLI `>= 11.5.1`:
+Alternatively, configure the same trust relationship from your terminal with npm CLI `>= 11.5.1` (while logged in as `lfchaves` with 2FA):
 
 ```bash
 npm trust github @fonchaves/spotnote \
@@ -64,7 +66,7 @@ npm trust github @fonchaves/spotnote \
 After the `v0.3.0` release workflow succeeds via OIDC:
 
 1. Return to `https://www.npmjs.com/package/@fonchaves/spotnote/access`.
-2. Under **Publishing access**, select **Require two-factor authentication and disallow tokens** so only the registered GitHub Actions Trusted Publisher (or an interactive 2FA login) can publish new versions.
+2. Under **Publishing access**, select **Require two-factor authentication and disallow tokens** so only the registered GitHub Actions Trusted Publisher (or an interactive 2FA login by an authorized `fonchaves` org member) can publish new versions.
 
 ---
 
@@ -75,8 +77,7 @@ After the `v0.3.0` release workflow succeeds via OIDC:
 3. The `publish` job runs with `permissions: { contents: read, id-token: write }` and **zero npm secrets**:
    - Verifies `npm >= 11.5.1` (required for native OIDC token exchange).
    - Runs `npm run check` (`lint`, `typecheck`, `build`, `test`, and `check:pack`).
-   - Runs `gitleaks/gitleaks-action` (pinned by commit SHA) over the repository commits.
-   - Packs the tarball with `npm pack`, extracts it to a temporary directory, and scans the unpacked tarball files with `gitleaks detect --no-git`.
+   - Runs `gitleaks/gitleaks-action` (pinned by commit SHA) over the repository commits, then runs `gitleaks detect --no-git` over both the full checked-out repository tree (`git archive HEAD`) and the extracted npm tarball (`npm pack`).
    - Publishes with `npm publish --access public` using GitHub OIDC.
 
 ### Note on Private Repositories and Provenance
