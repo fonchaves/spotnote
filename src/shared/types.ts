@@ -71,4 +71,6 @@ export interface SpotnoteBatchRequest {
 
 export interface SpotnoteStatusResponse {
   enabled: boolean;
+  /** Opaque non-PII per-user hash returned when enabled, used to scope local retry storage. */
+  subject?: string;
 }

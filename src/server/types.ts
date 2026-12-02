@@ -20,12 +20,20 @@ import type {
 export interface SpotnoteUser {
   /** Host application's internal user ID (forwarded in webhook payload; never email). */
   id: string;
-  /** User's email address used for admin enable/disable lookup in Spotnote's SQLite store. */
+  /**
+   * Verified email address used for admin enable/disable lookup in Spotnote's SQLite store.
+   * Return only a verified email; return `null` from `getUser` if the user's email is unverified.
+   */
   email: string;
   /** Whether the user can access `/admin` to enable/disable Spotnote users for this project. */
   isAdmin?: boolean;
 }
 
+/**
+ * Host app session lookup returning the signed-in user or `null`.
+ * IMPORTANT: Because Spotnote enables users by email, return only a **verified**
+ * email address; return `null` if the user's email has not been verified.
+ */
 export type GetUserFn = (request: Request) => SpotnoteUser | null | Promise<SpotnoteUser | null>;
 
 export interface EnabledUserRecord {
@@ -128,7 +136,7 @@ export interface SpotnoteServerOptions {
   repo?: string;
   /** Optional build identifier. Defaults to `process.env.SPOTNOTE_APP_BUILD ?? process.env.NEXT_PUBLIC_APP_BUILD`. */
   build?: string;
-  /** Host app session lookup returning `{ id, email, isAdmin }` or `null`. */
+  /** Host app session lookup returning `{ id, email, isAdmin }` (verified email only) or `null`. */
   getUser: GetUserFn;
   /** Server-only Orca webhook URL. Defaults to `process.env.SPOTNOTE_WEBHOOK_URL`. */
   webhookUrl?: string;
@@ -142,22 +150,21 @@ export interface SpotnoteServerOptions {
   dbPath?: string;
   /** Base route prefix where this handler is mounted. Defaults to `'/api/spotnote'`. */
   basePath?: string;
+  /** Query parameter names explicitly allowed to survive server-side URL/route sanitization. */
+  allowedQueryParams?: readonly string[];
   rateLimit?: SpotnoteRateLimitConfig;
   limits?: Partial<ValidationLimits>;
   fetch?: typeof fetch;
   now?: () => number;
   generateBatchId?: () => string;
+  /** Error logger. Defaults to logging `[spotnote] <stage>: <sanitized message>` without URLs or note text. */
   onError?: (error: unknown, context: SpotnoteErrorContext) => void;
   onWarn?: (message: string) => void;
 }
 
-export interface NextRouteContext {
-  params: Promise<{ path?: string[] }> | { path?: string[] };
-}
-
 export interface SpotnoteNextRoute {
-  GET: (request: Request, context?: NextRouteContext) => Promise<Response>;
-  POST: (request: Request, context?: NextRouteContext) => Promise<Response>;
+  GET: (request: Request) => Promise<Response>;
+  POST: (request: Request) => Promise<Response>;
   close: () => void;
 }
 

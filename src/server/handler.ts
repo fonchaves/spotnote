@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { redactSensitivePatterns } from '../shared/redact.js';
 import { handleAdminAction, renderAdminPage, renderAdminStylesheetResponse } from './admin.js';
 import {
   CSRF_COOKIE_NAME,
@@ -10,11 +11,13 @@ import {
 import { MemoryRateLimitStore } from './rate-limit.js';
 import { normalizeEmail, SpotnoteStore } from './store.js';
 import {
-  type NextRouteContext,
+  type NoteContext,
   type RateLimitResult,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteErrorBody,
   type SpotnoteErrorCode,
+  type SpotnoteErrorContext,
+  type SpotnoteNote,
   type SpotnoteServer,
   type SpotnoteServerOptions,
   type SpotnoteStatusResponse,
@@ -37,6 +40,20 @@ const BASE_JSON_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
 } as const;
+
+/**
+ * Default error logger: prints only stage and a sanitized error message with
+ * URLs stripped, never logging error causes, webhook URLs, or note payloads.
+ */
+function defaultOnError(error: unknown, context: SpotnoteErrorContext): void {
+  const rawMessage = error instanceof Error ? error.message : 'Unexpected error';
+  const safeMessage = rawMessage
+    .replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  console.error(`[spotnote] ${context.stage}: ${safeMessage || 'Unexpected error'}`);
+}
 
 function jsonResponse(
   status: number,
@@ -221,6 +238,89 @@ function resolveAdminPath(request: Request, basePath: string): string {
   return `${basePath}/admin`;
 }
 
+function normalizeAllowedQueryParams(allowed?: readonly string[]): Set<string> | null {
+  if (!allowed || allowed.length === 0) {
+    return null;
+  }
+  const set = new Set<string>();
+  for (const name of allowed) {
+    const trimmed = name.trim();
+    if (trimmed.length > 0) {
+      set.add(trimmed);
+    }
+  }
+  return set.size > 0 ? set : null;
+}
+
+function filterSearchParams(searchParams: URLSearchParams, allowlist: Set<string> | null): string {
+  if (!allowlist) {
+    return '';
+  }
+  const filtered = new URLSearchParams();
+  for (const [key, value] of searchParams.entries()) {
+    if (allowlist.has(key)) {
+      filtered.append(key, redactSensitivePatterns(value));
+    }
+  }
+  const serialized = filtered.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+function sanitizeServerUrl(rawUrl: string, allowlist: Set<string> | null): string {
+  const parsed = new URL(rawUrl);
+  const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+  const pathname = redactSensitivePatterns(rawPathname);
+  const query = filterSearchParams(parsed.searchParams, allowlist);
+  return `${parsed.origin}${pathname}${query}`;
+}
+
+function sanitizeServerRoute(rawRoute: string, allowlist: Set<string> | null): string {
+  const parsed = new URL(rawRoute, 'https://spotnote.invalid');
+  const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+  const pathname = redactSensitivePatterns(rawPathname);
+  const query = filterSearchParams(parsed.searchParams, allowlist);
+  return `${pathname}${query}`;
+}
+
+function sanitizeNoteContextForWebhook(
+  context: NoteContext,
+  allowlist: Set<string> | null,
+): NoteContext {
+  const sanitized: NoteContext = {
+    ...context,
+    url: sanitizeServerUrl(context.url, allowlist),
+    route: sanitizeServerRoute(context.route, allowlist),
+    selector: redactSensitivePatterns(context.selector),
+    domPath: redactSensitivePatterns(context.domPath),
+    elementText: redactSensitivePatterns(context.elementText),
+    htmlExcerpt: redactSensitivePatterns(context.htmlExcerpt),
+  };
+  if (sanitized.ariaLabel !== undefined) {
+    sanitized.ariaLabel = redactSensitivePatterns(sanitized.ariaLabel);
+  }
+  if (sanitized.testId !== undefined) {
+    sanitized.testId = redactSensitivePatterns(sanitized.testId);
+  }
+  return sanitized;
+}
+
+function sanitizeNotesForWebhook(
+  notes: readonly SpotnoteNote[],
+  allowlist: Set<string> | null,
+): SpotnoteNote[] {
+  return notes.map((note) => ({
+    ...note,
+    context: sanitizeNoteContextForWebhook(note.context, allowlist),
+  }));
+}
+
+function computeUserSubject(secret: string, project: string, userId: string): string {
+  return createHmac('sha256', secret)
+    .update(`subject\0${project}\0${userId}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
 type AuthenticatedUserResult =
   | { status: 'authenticated'; user: SpotnoteUser }
   | { status: 'unauthenticated' }
@@ -299,10 +399,12 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
   }
 
   const basePath = normalizeBasePath(options.basePath);
+  const allowedQueryParams = normalizeAllowedQueryParams(options.allowedQueryParams);
   const rateLimitStore = options.rateLimit?.store ?? new MemoryRateLimitStore();
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const now = options.now ?? (() => Date.now());
   const generateBatchId = options.generateBatchId ?? (() => randomUUID());
+  const onError = options.onError ?? defaultOnError;
 
   let storeInstance: SpotnoteStore | null = null;
 
@@ -368,7 +470,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     const auth = await resolveAuthenticatedUser(request, options);
     if (auth.status === 'invalid') {
-      options.onError?.(auth.error, { stage: 'auth' });
+      onError(auth.error, { stage: 'auth' });
       return errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.');
     }
     if (auth.status === 'unauthenticated') {
@@ -376,14 +478,21 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     }
 
     let enabled: boolean;
+    let subject: string | undefined;
     try {
-      enabled = getStore().isUserEnabled(project, auth.user.email);
+      const store = getStore();
+      enabled = store.isUserEnabled(project, auth.user.email);
+      if (enabled) {
+        subject = computeUserSubject(store.getCsrfSecret(), project, auth.user.id);
+      }
     } catch (error) {
-      options.onError?.(error, { stage: 'store' });
+      onError(error, { stage: 'store' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
     }
 
-    return jsonResponse(200, { enabled }, { vary: 'Cookie, Authorization' });
+    const body: SpotnoteStatusResponse =
+      enabled && subject ? { enabled: true, subject } : { enabled };
+    return jsonResponse(200, body, { vary: 'Cookie, Authorization' });
   }
 
   async function handleNotes(request: Request, project: string): Promise<Response> {
@@ -399,7 +508,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     const auth = await resolveAuthenticatedUser(request, options);
     if (auth.status === 'invalid') {
-      options.onError?.(auth.error, { stage: 'auth' });
+      onError(auth.error, { stage: 'auth' });
       return errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.');
     }
     if (auth.status === 'unauthenticated') {
@@ -410,7 +519,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     try {
       enabled = getStore().isUserEnabled(project, auth.user.email);
     } catch (error) {
-      options.onError?.(error, { stage: 'store' });
+      onError(error, { stage: 'store' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
     }
 
@@ -426,7 +535,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
         now: now(),
       });
     } catch (error) {
-      options.onError?.(error, { stage: 'rate_limit' });
+      onError(error, { stage: 'rate_limit' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Rate limiting is temporarily unavailable.');
     }
 
@@ -471,7 +580,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
           { headers: rlHeaders },
         );
       }
-      options.onError?.(error, { stage: 'internal' });
+      onError(error, { stage: 'internal' });
       return errorResponse(400, 'INVALID_JSON', 'Could not read request body.', {
         headers: rlHeaders,
       });
@@ -498,7 +607,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     try {
       webhookUrl = resolveRuntimeWebhookUrl();
     } catch (error) {
-      options.onError?.(error, { stage: 'config' });
+      onError(error, { stage: 'config' });
       return errorResponse(
         503,
         'SERVICE_UNAVAILABLE',
@@ -508,7 +617,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     }
 
     if (!webhookUrl) {
-      options.onError?.(new Error('SPOTNOTE_WEBHOOK_URL is not configured.'), { stage: 'config' });
+      onError(new Error('SPOTNOTE_WEBHOOK_URL is not configured.'), { stage: 'config' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote webhook is not configured.', {
         headers: rlHeaders,
       });
@@ -527,6 +636,10 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       appPayload.build = effectiveBuild;
     }
 
+    // Defense-in-depth: strip non-allowlisted query/fragment and redact PII server-side
+    // so LGPD guarantees hold even if a non-widget client submits directly to /notes.
+    const sanitizedNotes = sanitizeNotesForWebhook(validation.data.notes, allowedQueryParams);
+
     const webhookPayload: SpotnoteWebhookPayload = {
       schemaVersion: SPOTNOTE_SCHEMA_VERSION,
       batchId,
@@ -536,7 +649,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       reporter: {
         userId: auth.user.id,
       },
-      notes: validation.data.notes,
+      notes: sanitizedNotes,
     };
 
     try {
@@ -551,14 +664,14 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
         method: 'POST',
         headers,
         body: JSON.stringify(webhookPayload),
+        redirect: 'error',
         signal: AbortSignal.timeout(webhookTimeoutMs),
       });
 
       if (!upstreamResponse.ok) {
-        options.onError?.(
-          new Error(`Spotnote webhook responded with HTTP ${upstreamResponse.status}.`),
-          { stage: 'webhook' },
-        );
+        onError(new Error(`Spotnote webhook responded with HTTP ${upstreamResponse.status}.`), {
+          stage: 'webhook',
+        });
         return errorResponse(
           502,
           'UPSTREAM_ERROR',
@@ -572,12 +685,12 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
         {
           ok: true,
           batchId,
-          noteCount: validation.data.notes.length,
+          noteCount: sanitizedNotes.length,
         },
         rlHeaders,
       );
     } catch (error) {
-      options.onError?.(error, { stage: 'webhook' });
+      onError(error, { stage: 'webhook' });
       if (isAbortOrTimeoutError(error)) {
         return errorResponse(
           504,
@@ -600,7 +713,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
   ): Promise<{ ok: true; user: SpotnoteUser } | { ok: false; response: Response }> {
     const auth = await resolveAuthenticatedUser(request, options);
     if (auth.status === 'invalid') {
-      options.onError?.(auth.error, { stage: 'auth' });
+      onError(auth.error, { stage: 'auth' });
       return {
         ok: false,
         response: errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.'),
@@ -660,7 +773,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     try {
       store = getStore();
     } catch (error) {
-      options.onError?.(error, { stage: 'store' });
+      onError(error, { stage: 'store' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
     }
 
@@ -687,7 +800,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     // POST /admin: strict same-origin + signed double-submit CSRF protection
     if (!verifySameOrigin(request, { requireOriginOrReferer: true })) {
-      options.onError?.(new Error('Admin POST failed same-origin check.'), { stage: 'csrf' });
+      onError(new Error('Admin POST failed same-origin check.'), { stage: 'csrf' });
       return errorResponse(403, 'CSRF_INVALID', 'Cross-origin admin requests are not allowed.');
     }
 
@@ -706,7 +819,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       if (error instanceof PayloadTooLargeError) {
         return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'Admin form payload is too large.');
       }
-      options.onError?.(error, { stage: 'internal' });
+      onError(error, { stage: 'internal' });
       return errorResponse(400, 'VALIDATION_ERROR', 'Could not read admin form body.');
     }
 
@@ -724,7 +837,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
         currentNow,
       )
     ) {
-      options.onError?.(new Error('Admin POST failed CSRF token verification.'), { stage: 'csrf' });
+      onError(new Error('Admin POST failed CSRF token verification.'), { stage: 'csrf' });
       return errorResponse(403, 'CSRF_INVALID', 'Invalid or expired CSRF token.');
     }
 
@@ -738,7 +851,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
         nowMs: currentNow,
       });
     } catch (error) {
-      options.onError?.(error, { stage: 'store' });
+      onError(error, { stage: 'store' });
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Could not update Spotnote store.');
     }
   }
@@ -746,7 +859,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
   async function handler(request: Request, subpathOverride?: string[]): Promise<Response> {
     const project = resolveProjectName();
     if (!project) {
-      options.onError?.(new Error('Spotnote project name is not configured.'), { stage: 'config' });
+      onError(new Error('Spotnote project name is not configured.'), { stage: 'config' });
       return errorResponse(500, 'INTERNAL_ERROR', 'Spotnote project is not configured.');
     }
 
@@ -766,18 +879,8 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     return errorResponse(404, 'NOT_FOUND', 'Spotnote route not found.');
   }
 
-  async function nextMethodHandler(
-    request: Request,
-    context?: NextRouteContext,
-  ): Promise<Response> {
-    let subpathOverride: string[] | undefined;
-    if (context?.params !== undefined) {
-      const resolvedParams = await context.params;
-      if (Array.isArray(resolvedParams?.path)) {
-        subpathOverride = resolvedParams.path;
-      }
-    }
-    return handler(request, subpathOverride);
+  function routeHandler(request: Request): Promise<Response> {
+    return handler(request);
   }
 
   function close(): void {
@@ -789,8 +892,8 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
   return {
     handler,
-    GET: nextMethodHandler,
-    POST: nextMethodHandler,
+    GET: routeHandler,
+    POST: routeHandler,
     close,
   };
 }

@@ -1,7 +1,6 @@
 import { createSpotnoteServer } from './server/handler.js';
 import type {
   GetUserFn,
-  NextRouteContext,
   SpotnoteNextRoute,
   SpotnoteServerOptions,
   SpotnoteUser,
@@ -20,4 +19,4 @@ export function createSpotnote(options: SpotnoteServerOptions): SpotnoteNextRout
   return { GET, POST, close };
 }
 
-export type { GetUserFn, NextRouteContext, SpotnoteNextRoute, SpotnoteServerOptions, SpotnoteUser };
+export type { GetUserFn, SpotnoteNextRoute, SpotnoteServerOptions, SpotnoteUser };

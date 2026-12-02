@@ -253,7 +253,11 @@ describe('createSpotnoteServer & createSpotnote', () => {
       const statusAfter = await server.handler(
         new Request('https://beta.my-app.example/api/spotnote/status'),
       );
-      assert.deepEqual(await statusAfter.json(), { enabled: true });
+      const afterJson = (await statusAfter.json()) as { enabled: boolean; subject?: string };
+      assert.equal(afterJson.enabled, true);
+      assert.match(afterJson.subject ?? '', /^[0-9a-f]{16}$/);
+      assert.ok(!JSON.stringify(afterJson).includes(ADMIN_USER.email));
+      assert.ok(!JSON.stringify(afterJson).includes(ADMIN_USER.id));
     } finally {
       if (previousEnv !== undefined) {
         process.env.SPOTNOTE_DB_PATH = previousEnv;
@@ -290,7 +294,9 @@ describe('createSpotnoteServer & createSpotnote', () => {
       new Request('https://beta.my-app.example/api/spotnote/status'),
     );
     assert.equal(status2.status, 200);
-    assert.deepEqual(await status2.json(), { enabled: true });
+    const status2Json = (await status2.json()) as { enabled: boolean; subject?: string };
+    assert.equal(status2Json.enabled, true);
+    assert.match(status2Json.subject ?? '', /^[0-9a-f]{16}$/);
 
     const noteRes = await s2.server.handler(makeNotesRequest(makeBatchBody()));
     assert.equal(noteRes.status, 202);
@@ -676,6 +682,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
     const call = capturedCalls[0];
     assert.ok(call);
     assert.equal(call.url, 'https://orca.internal.example/webhooks/my-app-secret-hook');
+    assert.equal(call.init.redirect, 'error', 'Webhook fetch must not follow redirects');
 
     const payload = call.payload;
     assert.equal(payload.schemaVersion, 1);
@@ -740,10 +747,112 @@ describe('createSpotnoteServer & createSpotnote', () => {
     );
   });
 
-  it('works via the @fonchaves/spotnote/next createSpotnote adapter with Next.js App Router params', async () => {
+  it('sanitizes url/route query and fragment and redacts PII server-side before forwarding to webhook', async () => {
+    const { server, capturedCalls } = createTestServer({
+      getUser: () => ADMIN_USER,
+    });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    const dirtyBatch = makeBatchBody();
+    const first = dirtyBatch.notes[0];
+    assert.ok(first);
+    first.context.url =
+      'https://beta.my-app.example/users/alice@example.com?token=secret-123&tab=billing#frag';
+    first.context.route = '/users/123.456.789-00?token=secret-123&tab=billing#frag';
+    first.context.elementText = 'Contact alice@example.com on 01/02/1990';
+    first.context.htmlExcerpt = '<div>CPF 123.456.789-00 tel (11) 98765-4321</div>';
+    first.context.ariaLabel = 'Email bob@example.com';
+
+    const res = await server.handler(makeNotesRequest(dirtyBatch));
+    assert.equal(res.status, 202);
+    const forwarded = capturedCalls[0]?.payload.notes[0]?.context;
+    assert.ok(forwarded);
+    assert.equal(forwarded.url, 'https://beta.my-app.example/users/[REDACTED]');
+    assert.equal(forwarded.route, '/users/[REDACTED]');
+    assert.ok(!forwarded.url.includes('secret-123'));
+    assert.ok(!forwarded.url.includes('#frag'));
+    assert.ok(!forwarded.route.includes('secret-123'));
+    assert.ok(!forwarded.route.includes('#frag'));
+    assert.ok(!forwarded.elementText.includes('alice@example.com'));
+    assert.ok(!forwarded.elementText.includes('01/02/1990'));
+    assert.ok(!forwarded.htmlExcerpt.includes('123.456.789-00'));
+    assert.ok(!forwarded.htmlExcerpt.includes('98765-4321'));
+    assert.ok(!forwarded.ariaLabel?.includes('bob@example.com'));
+
+    // Server-side allowedQueryParams keeps only allowlisted query params and still strips fragments
+    const allowlisted = createTestServer({
+      getUser: () => ADMIN_USER,
+      allowedQueryParams: ['tab'],
+    });
+    await enableEmailViaAdmin(allowlisted.server, ADMIN_USER.email);
+    const res2 = await allowlisted.server.handler(makeNotesRequest(dirtyBatch));
+    assert.equal(res2.status, 202);
+    const forwarded2 = allowlisted.capturedCalls[0]?.payload.notes[0]?.context;
+    assert.ok(forwarded2);
+    assert.equal(forwarded2.url, 'https://beta.my-app.example/users/[REDACTED]?tab=billing');
+    assert.equal(forwarded2.route, '/users/[REDACTED]?tab=billing');
+  });
+
+  it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {
+    const logged: unknown[][] = [];
+    const origConsoleError = console.error;
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+
+    const previousWebhookEnv = process.env.SPOTNOTE_WEBHOOK_URL;
+    delete process.env.SPOTNOTE_WEBHOOK_URL;
+
+    try {
+      const missingWebhook = createTestServer({
+        getUser: () => ADMIN_USER,
+        webhookUrl: undefined,
+        onError: undefined,
+      });
+      await enableEmailViaAdmin(missingWebhook.server, ADMIN_USER.email);
+      const r503 = await missingWebhook.server.handler(makeNotesRequest(makeBatchBody()));
+      assert.equal(r503.status, 503);
+      assert.ok(
+        logged.some((args) => String(args[0]).includes('[spotnote] config:')),
+        `Expected default console.error log for missing webhook config, got: ${JSON.stringify(logged)}`,
+      );
+
+      logged.length = 0;
+      const secretUrl = 'https://orca.internal.example/webhooks/top-secret-token';
+      const throwingFetch = createTestServer({
+        getUser: () => ADMIN_USER,
+        webhookUrl: secretUrl,
+        onError: undefined,
+        fetch: async () => {
+          throw new Error(`connect ECONNREFUSED ${secretUrl}`);
+        },
+      });
+      await enableEmailViaAdmin(throwingFetch.server, ADMIN_USER.email);
+      const r502 = await throwingFetch.server.handler(makeNotesRequest(makeBatchBody()));
+      assert.equal(r502.status, 502);
+      const combinedLogs = logged.map((args) => args.join(' ')).join('\n');
+      assert.ok(combinedLogs.includes('[spotnote] webhook:'), combinedLogs);
+      assert.ok(
+        !combinedLogs.includes(secretUrl),
+        `Default logger leaked webhook URL: ${combinedLogs}`,
+      );
+      assert.ok(
+        !combinedLogs.includes('Align label'),
+        `Default logger leaked note text: ${combinedLogs}`,
+      );
+    } finally {
+      console.error = origConsoleError;
+      if (previousWebhookEnv !== undefined) {
+        process.env.SPOTNOTE_WEBHOOK_URL = previousWebhookEnv;
+      }
+    }
+  });
+
+  it('works via the @fonchaves/spotnote/next createSpotnote adapter with one-parameter Next.js route handlers', async () => {
     const dbPath = makeTempDbPath();
     const nextRoute = createSpotnote({
       project: 'my-app',
+      basePath: '/custom-prefix',
       dbPath,
       webhookUrl: 'https://orca.internal.example/webhooks/my-app',
       getUser: () => ADMIN_USER,
@@ -751,18 +860,14 @@ describe('createSpotnoteServer & createSpotnote', () => {
     });
 
     try {
-      // Next.js 15/16 passes params as a Promise
       const statusRes = await nextRoute.GET(
         new Request('https://beta.my-app.example/custom-prefix/status'),
-        { params: Promise.resolve({ path: ['status'] }) },
       );
       assert.equal(statusRes.status, 200);
       assert.deepEqual(await statusRes.json(), { enabled: false });
 
-      // Next.js 14 passes params as a plain object
       const adminGet = await nextRoute.GET(
         new Request('https://beta.my-app.example/custom-prefix/admin'),
-        { params: { path: ['admin'] } },
       );
       assert.equal(adminGet.status, 200);
       const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(adminGet, await adminGet.text());
@@ -775,7 +880,6 @@ describe('createSpotnoteServer & createSpotnote', () => {
             url: 'https://beta.my-app.example/custom-prefix/admin',
           },
         ),
-        { params: Promise.resolve({ path: ['admin'] }) },
       );
       assert.equal(adminPost.status, 303);
       assert.equal(adminPost.headers.get('location'), '/custom-prefix/admin?notice=enabled');
@@ -786,13 +890,11 @@ describe('createSpotnoteServer & createSpotnote', () => {
           { 'content-type': 'application/json' },
           'https://beta.my-app.example/custom-prefix/notes',
         ),
-        { params: Promise.resolve({ path: ['notes'] }) },
       );
       assert.equal(notesRes.status, 202);
 
       const unknownRes = await nextRoute.GET(
         new Request('https://beta.my-app.example/custom-prefix/unknown'),
-        { params: Promise.resolve({ path: ['unknown'] }) },
       );
       assert.equal(unknownRes.status, 404);
     } finally {
