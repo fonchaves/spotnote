@@ -1,6 +1,6 @@
 {
   "name": "@fonchaves/spotnote-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Framework-agnostic Fetch API request handler for spotnote batches: validation, authorization, rate limiting, and webhook forwarding.",
   "type": "module",
   "sideEffects": false,
