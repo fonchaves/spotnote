@@ -133,6 +133,24 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
     assert.ok(!inlineHtml.includes('Maria Silva'), inlineHtml);
     assert.ok(!inlineHtml.includes('medical symptoms'), inlineHtml);
     assert.equal(inlineHtml, `<p id="inline-free-text">${REDACTED_PLACEHOLDER}</p>`);
+
+    // Multi-line prose split by <br> must also be redacted as a single long free-text block
+    const { doc: brDoc } = setupDom(
+      '<p id="br-text">First private line about patient history<br>Second private line with home address details</p>',
+    );
+    const brEl = must(brDoc.getElementById('br-text'));
+    assert.equal(extractMaskedElementText(brEl), REDACTED_PLACEHOLDER);
+    assert.equal(extractMaskedHtmlExcerpt(brEl), `<p id="br-text">${REDACTED_PLACEHOLDER}</p>`);
+
+    // PII embedded inside href/src pathnames must also be redacted
+    assert.equal(
+      sanitizeUrlAttributeValue('https://beta.example.com/users/alice@example.com/profile'),
+      'https://beta.example.com/users/[REDACTED]/profile',
+    );
+    assert.equal(
+      sanitizeUrlAttributeValue('/customers/123.456.789-00/invoices'),
+      '/customers/[REDACTED]/invoices',
+    );
   });
 
   it('drops form values, checked, placeholders, and value-bearing ARIA on form controls without mutating DOM', () => {

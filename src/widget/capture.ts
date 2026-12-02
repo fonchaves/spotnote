@@ -4,6 +4,7 @@ import {
   extractMaskedHtmlExcerpt,
   isFormFieldElement,
   isInsideMaskedSubtree,
+  redactSensitivePatterns,
   sanitizeStaticLabel,
 } from './masking.js';
 import { buildDomPath, buildStableSelector, TEST_ID_ATTRIBUTES } from './selector.js';
@@ -56,7 +57,8 @@ export function sanitizePageUrl(
       };
     }
 
-    const pathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+    const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+    const pathname = redactSensitivePatterns(rawPathname);
     const allowlist = normalizeAllowedQueryParams(options?.allowedQueryParams);
 
     let querySuffix = '';

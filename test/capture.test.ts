@@ -11,6 +11,12 @@ describe('captureElementContext & sanitizePageUrl', () => {
     );
     assert.equal(sanitized.url, 'https://beta.example.com/reset-password');
     assert.equal(sanitized.route, '/reset-password');
+
+    const piiPath = sanitizePageUrl(
+      'https://beta.example.com/users/alice@example.com/cpf/123.456.789-00',
+    );
+    assert.equal(piiPath.url, 'https://beta.example.com/users/[REDACTED]/cpf/[REDACTED]');
+    assert.equal(piiPath.route, '/users/[REDACTED]/cpf/[REDACTED]');
   });
 
   it('keeps only explicitly allowlisted query parameter names and still drops fragment and credentials', () => {

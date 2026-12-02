@@ -14,6 +14,7 @@ const INLINE_TEXT_TAGS = new Set([
   'B',
   'BDI',
   'BDO',
+  'BR',
   'CITE',
   'CODE',
   'DATA',
@@ -31,6 +32,7 @@ const INLINE_TEXT_TAGS = new Set([
   'SUP',
   'TIME',
   'U',
+  'WBR',
 ]);
 
 const ARIA_FORM_ROLES = new Set([
@@ -247,7 +249,7 @@ export function sanitizeUrlAttributeValue(rawValue: string): string | null {
   if (trimmed.startsWith('//')) {
     try {
       const parsed = new URL(`https:${trimmed}`);
-      return `//${parsed.host}${parsed.pathname}`;
+      return `//${parsed.host}${redactSensitivePatterns(parsed.pathname)}`;
     } catch {
       return null;
     }
@@ -259,7 +261,7 @@ export function sanitizeUrlAttributeValue(rawValue: string): string | null {
         return null;
       }
       // URL.origin excludes embedded username/password credentials.
-      return `${parsed.origin}${parsed.pathname}`;
+      return `${parsed.origin}${redactSensitivePatterns(parsed.pathname)}`;
     } catch {
       return null;
     }
@@ -274,7 +276,7 @@ export function sanitizeUrlAttributeValue(rawValue: string): string | null {
   if (withoutQueryOrHash.includes('@')) {
     return null;
   }
-  return withoutQueryOrHash;
+  return redactSensitivePatterns(withoutQueryOrHash);
 }
 
 /**
