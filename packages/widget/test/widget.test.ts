@@ -535,4 +535,150 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(widget.notes.length, 0);
     assert.equal(domEnv.win.localStorage.getItem(storageKey), null);
   });
+
+  it('shares a reference-counted history patch across instances regardless of removal order', async () => {
+    const mod = (await import(
+      `../src/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/spotnote-widget.js');
+    const tagName = `spotnote-widget-shared-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+
+    domEnv.win.document.body.innerHTML = `<button data-testid="shared-btn">Btn</button>`;
+    const btn = domEnv.win.document.querySelector(
+      '[data-testid="shared-btn"]',
+    ) as unknown as Element | null;
+    assert.ok(btn);
+    mockRect(domEnv.win, btn);
+
+    const origPushState = domEnv.win.history.pushState;
+    const origReplaceState = domEnv.win.history.replaceState;
+
+    const createFromSameMod = () => {
+      const rawEl = domEnv.win.document.createElement(tagName);
+      rawEl.setAttribute('endpoint', '/api/spotnote');
+      rawEl.setAttribute('locale', 'en');
+      domEnv.win.document.body.appendChild(rawEl);
+      return rawEl as unknown as SpotnoteWidget;
+    };
+
+    const countRenderCalls = (widget: SpotnoteWidget) => {
+      const internal = widget as unknown as { renderAll: () => void };
+      const origRenderAll = internal.renderAll.bind(widget);
+      let calls = 0;
+      internal.renderAll = () => {
+        calls += 1;
+        origRenderAll();
+      };
+      return () => calls;
+    };
+
+    // Case 1: first instance removed before second
+    const w1 = createFromSameMod();
+    const w2 = createFromSameMod();
+    w1.addNoteForElement(btn, 'Note 1');
+    w2.addNoteForElement(btn, 'Note 2');
+
+    assert.notEqual(domEnv.win.history.pushState, origPushState);
+    assert.notEqual(domEnv.win.history.replaceState, origReplaceState);
+
+    const getW1Calls = countRenderCalls(w1);
+    const getW2Calls = countRenderCalls(w2);
+
+    domEnv.win.history.pushState({}, '', '/route-a');
+    assert.equal(getW1Calls(), 1, 'w1 listener called once per pushState');
+    assert.equal(getW2Calls(), 1, 'w2 listener called once per pushState');
+    assert.equal(w1.shadowRoot?.querySelectorAll('.sn-pin').length, 0);
+    assert.equal(w2.shadowRoot?.querySelectorAll('.sn-pin').length, 0);
+
+    // Remove w1 first; w2 must keep receiving history updates and originals must not be restored yet
+    (w1 as unknown as HTMLElement).remove();
+    assert.notEqual(domEnv.win.history.pushState, origPushState);
+    assert.notEqual(domEnv.win.history.replaceState, origReplaceState);
+
+    domEnv.win.history.replaceState({}, '', '/dashboard');
+    assert.equal(getW1Calls(), 1, 'removed w1 must not be notified');
+    assert.equal(getW2Calls(), 2, 'w2 listener called once per replaceState');
+    assert.equal(w2.shadowRoot?.querySelectorAll('.sn-pin').length, 1);
+
+    // Remove w2 (last instance); originals must be restored
+    (w2 as unknown as HTMLElement).remove();
+    assert.equal(domEnv.win.history.pushState, origPushState);
+    assert.equal(domEnv.win.history.replaceState, origReplaceState);
+
+    domEnv.win.history.pushState({}, '', '/route-b');
+    assert.equal(getW1Calls(), 1);
+    assert.equal(getW2Calls(), 2);
+
+    // Case 2: second instance removed before first
+    domEnv.win.history.replaceState({}, '', '/dashboard');
+    const w3 = createFromSameMod();
+    const w4 = createFromSameMod();
+    const getW3Calls = countRenderCalls(w3);
+    const getW4Calls = countRenderCalls(w4);
+
+    (w4 as unknown as HTMLElement).remove();
+    assert.notEqual(domEnv.win.history.pushState, origPushState);
+
+    domEnv.win.history.pushState({}, '', '/route-c');
+    assert.equal(getW3Calls(), 1);
+    assert.equal(getW4Calls(), 0);
+
+    (w3 as unknown as HTMLElement).remove();
+    assert.equal(domEnv.win.history.pushState, origPushState);
+    assert.equal(domEnv.win.history.replaceState, origReplaceState);
+  });
+
+  it('leaves third-party history wrappers intact on disconnect and acts as a no-op pass-through', async () => {
+    const mod = (await import(
+      `../src/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/spotnote-widget.js');
+    const tagName = `spotnote-widget-thirdparty-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+
+    const rawWidget = domEnv.win.document.createElement(tagName);
+    rawWidget.setAttribute('endpoint', '/api/spotnote');
+    rawWidget.setAttribute('locale', 'en');
+    domEnv.win.document.body.appendChild(rawWidget);
+    const widget = rawWidget as unknown as SpotnoteWidget;
+
+    const internal = widget as unknown as { renderAll: () => void };
+    const origRenderAll = internal.renderAll.bind(widget);
+    let widgetRenderCalls = 0;
+    internal.renderAll = () => {
+      widgetRenderCalls += 1;
+      origRenderAll();
+    };
+
+    const ourPush = domEnv.win.history.pushState;
+    const ourReplace = domEnv.win.history.replaceState;
+
+    let thirdPartyPushCalls = 0;
+    const thirdPartyPush: History['pushState'] = (...args) => {
+      thirdPartyPushCalls += 1;
+      return Reflect.apply(ourPush, domEnv.win.history, args);
+    };
+    let thirdPartyReplaceCalls = 0;
+    const thirdPartyReplace: History['replaceState'] = (...args) => {
+      thirdPartyReplaceCalls += 1;
+      return Reflect.apply(ourReplace, domEnv.win.history, args);
+    };
+
+    domEnv.win.history.pushState = thirdPartyPush;
+    domEnv.win.history.replaceState = thirdPartyReplace;
+
+    // Disconnecting the last widget must not clobber the third-party wrappers
+    (widget as unknown as HTMLElement).remove();
+    assert.equal(domEnv.win.history.pushState, thirdPartyPush);
+    assert.equal(domEnv.win.history.replaceState, thirdPartyReplace);
+
+    domEnv.win.history.pushState({}, '', '/third-party-push');
+    assert.equal(thirdPartyPushCalls, 1);
+    assert.equal(domEnv.win.location.pathname, '/third-party-push');
+    assert.equal(widgetRenderCalls, 0);
+
+    domEnv.win.history.replaceState({}, '', '/third-party-replace');
+    assert.equal(thirdPartyReplaceCalls, 1);
+    assert.equal(domEnv.win.location.pathname, '/third-party-replace');
+    assert.equal(widgetRenderCalls, 0);
+  });
 });

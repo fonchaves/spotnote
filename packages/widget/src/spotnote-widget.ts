@@ -43,6 +43,84 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
+type HistoryPatchState = {
+  listeners: Set<() => void>;
+  origPushState?: History['pushState'];
+  origReplaceState?: History['replaceState'];
+  wrappedPushState?: History['pushState'];
+  wrappedReplaceState?: History['replaceState'];
+};
+
+const historyPatches = new WeakMap<History, HistoryPatchState>();
+
+function notifyHistoryListeners(state: HistoryPatchState): void {
+  for (const listener of [...state.listeners]) {
+    if (state.listeners.has(listener)) {
+      listener();
+    }
+  }
+}
+
+function attachHistoryListener(history: History, listener: () => void): void {
+  let state = historyPatches.get(history);
+  if (!state) {
+    state = { listeners: new Set() };
+    historyPatches.set(history, state);
+  }
+
+  if (!state.wrappedPushState && typeof history.pushState === 'function') {
+    const origPushState = history.pushState;
+    state.origPushState = origPushState;
+    const currentState = state;
+    state.wrappedPushState = (...args: Parameters<History['pushState']>) => {
+      Reflect.apply(origPushState, history, args);
+      notifyHistoryListeners(currentState);
+    };
+    history.pushState = state.wrappedPushState;
+  }
+
+  if (!state.wrappedReplaceState && typeof history.replaceState === 'function') {
+    const origReplaceState = history.replaceState;
+    state.origReplaceState = origReplaceState;
+    const currentState = state;
+    state.wrappedReplaceState = (...args: Parameters<History['replaceState']>) => {
+      Reflect.apply(origReplaceState, history, args);
+      notifyHistoryListeners(currentState);
+    };
+    history.replaceState = state.wrappedReplaceState;
+  }
+
+  state.listeners.add(listener);
+}
+
+function detachHistoryListener(history: History, listener: () => void): void {
+  const state = historyPatches.get(history);
+  if (!state) {
+    return;
+  }
+
+  state.listeners.delete(listener);
+  if (state.listeners.size > 0) {
+    return;
+  }
+
+  if (state.origPushState && history.pushState === state.wrappedPushState) {
+    history.pushState = state.origPushState;
+    state.origPushState = undefined;
+    state.wrappedPushState = undefined;
+  }
+
+  if (state.origReplaceState && history.replaceState === state.wrappedReplaceState) {
+    history.replaceState = state.origReplaceState;
+    state.origReplaceState = undefined;
+    state.wrappedReplaceState = undefined;
+  }
+
+  if (!state.wrappedPushState && !state.wrappedReplaceState) {
+    historyPatches.delete(history);
+  }
+}
+
 export class SpotnoteWidget extends BaseHTMLElement {
   static get observedAttributes(): string[] {
     return [
@@ -78,10 +156,6 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _flashTimer: ReturnType<typeof setTimeout> | null = null;
   private _pinRafId: number | null = null;
   private _routeRafId: number | null = null;
-  private _origPushState?: History['pushState'];
-  private _origReplaceState?: History['replaceState'];
-  private _wrappedPushState?: History['pushState'];
-  private _wrappedReplaceState?: History['replaceState'];
   private _rendered = false;
 
   // Shadow DOM references
@@ -799,26 +873,8 @@ export class SpotnoteWidget extends BaseHTMLElement {
     win.addEventListener('resize', this.schedulePinReposition);
     win.addEventListener('popstate', this.handleRouteChange);
     win.addEventListener('hashchange', this.handleRouteChange);
-    if (win.history && !this._wrappedPushState) {
-      const history = win.history;
-      if (typeof history.pushState === 'function') {
-        const origPushState = history.pushState;
-        this._origPushState = origPushState;
-        this._wrappedPushState = (...args: Parameters<History['pushState']>) => {
-          Reflect.apply(origPushState, history, args);
-          this.handleRouteChange();
-        };
-        history.pushState = this._wrappedPushState;
-      }
-      if (typeof history.replaceState === 'function') {
-        const origReplaceState = history.replaceState;
-        this._origReplaceState = origReplaceState;
-        this._wrappedReplaceState = (...args: Parameters<History['replaceState']>) => {
-          Reflect.apply(origReplaceState, history, args);
-          this.handleRouteChange();
-        };
-        history.replaceState = this._wrappedReplaceState;
-      }
+    if (win.history) {
+      attachHistoryListener(win.history, this.handleRouteChange);
     }
   }
 
@@ -832,17 +888,8 @@ export class SpotnoteWidget extends BaseHTMLElement {
     win.removeEventListener('popstate', this.handleRouteChange);
     win.removeEventListener('hashchange', this.handleRouteChange);
     if (win.history) {
-      if (this._origPushState && win.history.pushState === this._wrappedPushState) {
-        win.history.pushState = this._origPushState;
-      }
-      if (this._origReplaceState && win.history.replaceState === this._wrappedReplaceState) {
-        win.history.replaceState = this._origReplaceState;
-      }
+      detachHistoryListener(win.history, this.handleRouteChange);
     }
-    this._origPushState = undefined;
-    this._origReplaceState = undefined;
-    this._wrappedPushState = undefined;
-    this._wrappedReplaceState = undefined;
   }
 
   private isEventInsideWidget(event: Event): boolean {
