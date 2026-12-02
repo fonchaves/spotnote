@@ -347,4 +347,135 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.ok((customEl as unknown) instanceof mod.SpotnoteWidget);
     assert.ok(customEl.shadowRoot);
   });
+
+  it('does not reuse cached anchor elements across SPA route transitions', async () => {
+    domEnv.win.document.body.innerHTML = `<button data-testid="shared-nav">Nav</button>`;
+    const sharedNav = domEnv.win.document.querySelector(
+      '[data-testid="shared-nav"]',
+    ) as unknown as Element | null;
+    assert.ok(sharedNav);
+    mockRect(domEnv.win, sharedNav);
+
+    const widget = await createWidget({ endpoint: '/api/spotnote', locale: 'en' });
+    widget.addNoteForElement(sharedNav, 'Persistent nav issue on dashboard.');
+
+    const shadow = widget.shadowRoot;
+    assert.ok(shadow);
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
+    assert.equal(
+      shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length,
+      3,
+      'Locate, Edit, and Remove buttons are shown on the matching route',
+    );
+
+    // Simulate SPA route transition while sharedNav remains connected in the DOM
+    domEnv.win.history.pushState({}, '', '/settings');
+    widget.openPanel();
+
+    assert.equal(
+      shadow.querySelectorAll('.sn-pin').length,
+      0,
+      'Note from /dashboard must not render a pin on /settings even if anchor is still connected',
+    );
+    assert.equal(
+      shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length,
+      2,
+      'Locate button must not be shown on a different route',
+    );
+
+    // Navigating back to the note route restores pin and Locate button
+    domEnv.win.history.pushState({}, '', '/dashboard');
+    widget.openPanel();
+
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
+    assert.equal(shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length, 3);
+  });
+
+  it('disables note editing and removal while sendBatch() is in flight and keeps batch on failure for retry', async () => {
+    domEnv.win.document.body.innerHTML = `<button data-testid="save-btn">Save</button>`;
+    const saveBtn = domEnv.win.document.querySelector(
+      '[data-testid="save-btn"]',
+    ) as unknown as Element | null;
+    assert.ok(saveBtn);
+    mockRect(domEnv.win, saveBtn);
+
+    const storageKey = 'spotnote:test-in-flight-edit';
+    const widget = await createWidget({
+      endpoint: '/api/spotnote',
+      'storage-key': storageKey,
+      locale: 'en',
+    });
+    const note = widget.addNoteForElement(saveBtn, 'Original note text.');
+    const shadow = widget.shadowRoot;
+    assert.ok(shadow);
+
+    // Enter inline edit mode before triggering sendBatch()
+    const editBtnBefore = shadow.querySelector(
+      '[data-spotnote-action="edit-note"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(editBtnBefore);
+    editBtnBefore.click();
+    assert.ok(shadow.querySelector('.sn-note-card textarea'));
+
+    let resolveFetch!: (res: Response) => void;
+    widget.fetchImpl = () =>
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      });
+
+    const sendPromise = widget.sendBatch();
+
+    // While in flight: inline edit is closed, UI buttons are disabled, and programmatic edits/removals are rejected
+    assert.equal(shadow.querySelector('.sn-note-card textarea'), null);
+    const editBtnDuring = shadow.querySelector(
+      '[data-spotnote-action="edit-note"]',
+    ) as HTMLButtonElement | null;
+    const removeBtnDuring = shadow.querySelector(
+      '[data-spotnote-action="remove-note"]',
+    ) as HTMLButtonElement | null;
+    assert.equal(editBtnDuring?.disabled, true);
+    assert.equal(removeBtnDuring?.disabled, true);
+    assert.equal(widget.updateNote(note.id, 'Edited while sending'), false);
+    assert.equal(widget.removeNote(note.id), false);
+    assert.equal(widget.notes[0]?.text, 'Original note text.');
+
+    // Simulate failed response: batch is preserved and controls are re-enabled for edit/retry
+    resolveFetch(
+      new Response(JSON.stringify({ error: { code: 'UPSTREAM_ERROR' } }), {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const firstResult = await sendPromise;
+    assert.equal(firstResult, false);
+    assert.equal(widget.notes.length, 1);
+    assert.equal(widget.notes[0]?.text, 'Original note text.');
+    assert.ok(domEnv.win.localStorage.getItem(storageKey));
+
+    const editBtnAfter = shadow.querySelector(
+      '[data-spotnote-action="edit-note"]',
+    ) as HTMLButtonElement | null;
+    const removeBtnAfter = shadow.querySelector(
+      '[data-spotnote-action="remove-note"]',
+    ) as HTMLButtonElement | null;
+    assert.equal(editBtnAfter?.disabled, false);
+    assert.equal(removeBtnAfter?.disabled, false);
+
+    // User can edit and retry successfully after failure
+    assert.equal(widget.updateNote(note.id, 'Edited before retry.'), true);
+    const sentPayloads: SpotnoteBatchRequest[] = [];
+    widget.fetchImpl = async (_url: string | URL | Request, init?: RequestInit) => {
+      sentPayloads.push(JSON.parse(String(init?.body)) as SpotnoteBatchRequest);
+      return new Response(JSON.stringify({ ok: true, batchId: 'b-retry', noteCount: 1 }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const retryResult = await widget.sendBatch();
+    assert.equal(retryResult, true);
+    assert.equal(sentPayloads[0]?.notes[0]?.text, 'Edited before retry.');
+    assert.equal(widget.notes.length, 0);
+    assert.equal(domEnv.win.localStorage.getItem(storageKey), null);
+  });
 });

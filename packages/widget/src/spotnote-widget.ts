@@ -352,6 +352,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   updateNote(id: string, text: string): boolean {
+    if (this._sending) {
+      return false;
+    }
     const trimmed = text.trim();
     if (!trimmed) {
       return false;
@@ -373,6 +376,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   removeNote(id: string): boolean {
+    if (this._sending) {
+      return false;
+    }
     const before = this._notes.length;
     this._notes = this._notes.filter((note) => note.id !== id);
     if (this._notes.length === before) {
@@ -409,6 +415,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
 
     this._sending = true;
+    this._editingNoteId = null;
     this.renderAll();
 
     const notesSnapshot = [...this._notes];
@@ -1002,16 +1009,16 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   private resolveAnchorElement(note: SpotnoteNote): Element | null {
-    const cached = this._anchors.get(note.id);
-    if (cached?.isConnected) {
-      return cached;
-    }
     const win = this.getWindow();
     const currentRoute = sanitizePageUrl(win?.location?.href ?? 'http://localhost/', {
       allowedQueryParams: this.allowedQueryParams,
     }).route;
     if (note.context.route !== currentRoute) {
       return null;
+    }
+    const cached = this._anchors.get(note.id);
+    if (cached?.isConnected) {
+      return cached;
     }
     try {
       const found = this.ownerDocument.querySelector(note.context.selector);
@@ -1161,6 +1168,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
         editBtn.textContent = labels.editButton;
         editBtn.disabled = this._sending;
         editBtn.addEventListener('click', () => {
+          if (this._sending) {
+            return;
+          }
           this._editingNoteId = note.id;
           this.renderAll();
         });
