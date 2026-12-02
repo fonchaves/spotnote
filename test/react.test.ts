@@ -90,7 +90,9 @@ describe('<Spotnote /> React component', () => {
     domEnv.restore();
   });
 
-  it('renders nothing visible when /status returns { enabled: false } or fails', async () => {
+  it('renders nothing visible and clears stored failed batches when /status returns { enabled: false }', async () => {
+    domEnv.win.localStorage.setItem('spotnote:failed-batch', '{"stale":true}');
+    domEnv.win.localStorage.setItem('spotnote:failed-batch:user_a_hash', '{"stale":true}');
     const requestedUrls: string[] = [];
     const mockFetch: typeof fetch = async (input) => {
       requestedUrls.push(String(input));
@@ -110,13 +112,15 @@ describe('<Spotnote /> React component', () => {
 
     assert.deepEqual(requestedUrls, ['/api/spotnote/status']);
     assert.equal(container.innerHTML, '');
+    assert.equal(domEnv.win.localStorage.getItem('spotnote:failed-batch'), null);
+    assert.equal(domEnv.win.localStorage.getItem('spotnote:failed-batch:user_a_hash'), null);
   });
 
-  it('mounts <spotnote-widget> pointing to <basePath>/notes when /status returns { enabled: true }', async () => {
+  it('mounts <spotnote-widget> pointing to <basePath>/notes with user-scoped storage-key when /status returns { enabled: true, subject }', async () => {
     const requestedUrls: string[] = [];
     const mockFetch: typeof fetch = async (input) => {
       requestedUrls.push(String(input));
-      return new Response(JSON.stringify({ enabled: true }), {
+      return new Response(JSON.stringify({ enabled: true, subject: 'a1b2c3d4e5f60718' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -143,6 +147,7 @@ describe('<Spotnote /> React component', () => {
     const widget = container.querySelector('spotnote-widget');
     assert.ok(widget, 'Expected <spotnote-widget> to be mounted');
     assert.equal(widget.getAttribute('endpoint'), '/internal/spotnote/notes');
+    assert.equal(widget.getAttribute('storage-key'), 'spotnote:failed-batch:a1b2c3d4e5f60718');
     assert.equal(widget.getAttribute('build'), 'sha-abc');
     assert.equal(widget.getAttribute('locale'), 'en');
     assert.equal(widget.getAttribute('position'), 'top-left');

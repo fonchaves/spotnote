@@ -2,6 +2,11 @@
 
 import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
 import type { SpotnoteWidget } from './widget/spotnote-widget.js';
+import {
+  clearScopedFailedBatches,
+  DEFAULT_STORAGE_KEY,
+  scopeStorageKey,
+} from './widget/storage.js';
 import type {
   SpotnoteHeadersProvider,
   SpotnoteLabels,
@@ -18,7 +23,7 @@ export interface SpotnoteProps {
   locale?: SpotnoteLocale;
   /** Floating dock and panel corner. Defaults to `'bottom-right'`. */
   position?: SpotnoteWidgetPosition;
-  /** `localStorage` key used to retain a batch after a failed send. */
+  /** `localStorage` key prefix used to retain a batch after a failed send. */
   storageKey?: string;
   /** Query parameter names explicitly allowlisted in captured URLs/routes. */
   allowedQueryParams?: readonly string[];
@@ -60,7 +65,7 @@ export function Spotnote({
   disabled = false,
   fetchImpl,
 }: SpotnoteProps): ReactElement | null {
-  const [enabled, setEnabled] = useState(false);
+  const [status, setStatus] = useState<{ enabled: boolean; subject?: string }>({ enabled: false });
   const widgetRef = useRef<SpotnoteWidget | null>(null);
   const headersRef = useRef<SpotnoteHeadersProvider | undefined>(headers);
   const fetchRef = useRef<typeof fetch | undefined>(fetchImpl);
@@ -68,10 +73,11 @@ export function Spotnote({
   fetchRef.current = fetchImpl;
 
   const normalizedBasePath = normalizeBasePath(basePath);
+  const baseStorageKey = storageKey?.trim() || DEFAULT_STORAGE_KEY;
 
   useEffect(() => {
     if (disabled) {
-      setEnabled(false);
+      setStatus({ enabled: false });
       return;
     }
 
@@ -101,25 +107,32 @@ export function Spotnote({
         }
 
         if (!response.ok) {
-          setEnabled(false);
+          if (response.status === 401 || response.status === 403) {
+            clearScopedFailedBatches(baseStorageKey);
+          }
+          setStatus({ enabled: false });
           return;
         }
 
-        const data = (await response.json()) as { enabled?: unknown };
+        const data = (await response.json()) as { enabled?: unknown; subject?: unknown };
         if (!active || controller.signal.aborted || data?.enabled !== true) {
-          setEnabled(false);
+          clearScopedFailedBatches(baseStorageKey);
+          setStatus({ enabled: false });
           return;
         }
+
+        const subject =
+          typeof data.subject === 'string' && data.subject.trim() ? data.subject.trim() : undefined;
 
         const widgetMod = await import('./widget.js');
         if (!active || controller.signal.aborted) {
           return;
         }
         widgetMod.registerSpotnoteWidget();
-        setEnabled(true);
+        setStatus({ enabled: true, subject });
       } catch {
         if (active && !controller.signal.aborted) {
-          setEnabled(false);
+          setStatus({ enabled: false });
         }
       }
     }
@@ -130,11 +143,11 @@ export function Spotnote({
       active = false;
       controller.abort();
     };
-  }, [normalizedBasePath, credentials, disabled]);
+  }, [normalizedBasePath, baseStorageKey, credentials, disabled]);
 
   useEffect(() => {
     const el = widgetRef.current;
-    if (!enabled || !el) {
+    if (!status.enabled || !el) {
       return;
     }
     el.labels = labels;
@@ -142,23 +155,22 @@ export function Spotnote({
     el.credentials = credentials;
     el.allowedQueryParams = allowedQueryParams;
     el.fetchImpl = fetchImpl;
-  }, [enabled, labels, headers, credentials, allowedQueryParams, fetchImpl]);
+  }, [status.enabled, labels, headers, credentials, allowedQueryParams, fetchImpl]);
 
-  if (!enabled || disabled) {
+  if (!status.enabled || disabled) {
     return null;
   }
 
+  const effectiveStorageKey = scopeStorageKey(baseStorageKey, status.subject);
   const elementProps: Record<string, unknown> = {
     ref: widgetRef,
     endpoint: `${normalizedBasePath}/notes`,
     locale,
     position,
+    'storage-key': effectiveStorageKey,
   };
   if (build) {
     elementProps.build = build;
-  }
-  if (storageKey) {
-    elementProps['storage-key'] = storageKey;
   }
   if (allowedQueryParams && allowedQueryParams.length > 0) {
     elementProps['allowed-query-params'] = allowedQueryParams.join(',');

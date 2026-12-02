@@ -19,6 +19,7 @@ export {
   createSanitizedClone,
   DEFAULT_MAX_ELEMENT_TEXT_LENGTH,
   DEFAULT_MAX_HTML_EXCERPT_LENGTH,
+  DEFAULT_MAX_HTML_TEXT_BUDGET,
   DEFAULT_MAX_STATIC_LABEL_LENGTH,
   extractMaskedElementText,
   extractMaskedHtmlExcerpt,
@@ -40,9 +41,11 @@ export {
 } from './widget/selector.js';
 export {
   clearFailedBatch,
+  clearScopedFailedBatches,
   DEFAULT_STORAGE_KEY,
   loadFailedBatch,
   saveFailedBatch,
+  scopeStorageKey,
 } from './widget/storage.js';
 export {
   type BoundingBox,

@@ -760,5 +760,61 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.ok(enabledEl.shadowRoot, 'Enabled user must mount shadow DOM');
     assert.equal(enabledEl.endpoint, '/api/spotnote/notes');
     rawEnabledEl.remove();
+
+    // 3. Failed batches are isolated per user subject and cleared when a user is signed out/disabled
+    domEnv.win.document.body.innerHTML = '<button id="shared-btn">Save</button>';
+    const sharedBtn = domEnv.win.document.getElementById('shared-btn') as unknown as Element;
+    mockRect(domEnv.win, sharedBtn);
+
+    const userAEl = domEnv.win.document.createElement(tagName);
+    const userAWidget = userAEl as unknown as SpotnoteWidget;
+    userAWidget.fetchImpl = async (input) => {
+      if (String(input) === '/api/spotnote/status') {
+        return new Response(JSON.stringify({ enabled: true, subject: 'subj_user_a' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: 'UPSTREAM_ERROR', message: 'fail' } }), {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    userAEl.setAttribute('base-path', '/api/spotnote');
+    domEnv.win.document.body.appendChild(userAEl);
+    await new Promise((r) => setTimeout(r, 20));
+
+    userAWidget.addNoteForElement(sharedBtn, 'User A private draft');
+    assert.equal(await userAWidget.sendBatch(), false);
+    assert.ok(domEnv.win.localStorage.getItem('spotnote:failed-batch:subj_user_a'));
+    userAEl.remove();
+
+    // User B with a different subject must NOT restore User A's failed batch
+    const userBEl = domEnv.win.document.createElement(tagName);
+    const userBWidget = userBEl as unknown as SpotnoteWidget;
+    userBWidget.fetchImpl = async () =>
+      new Response(JSON.stringify({ enabled: true, subject: 'subj_user_b' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    userBEl.setAttribute('base-path', '/api/spotnote');
+    domEnv.win.document.body.appendChild(userBEl);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(userBWidget.notes.length, 0, 'User B must not see User A failed notes');
+    userBEl.remove();
+
+    // Signed-out / disabled status clears stored failed batches
+    const signedOutEl = domEnv.win.document.createElement(tagName);
+    const signedOutWidget = signedOutEl as unknown as SpotnoteWidget;
+    signedOutWidget.fetchImpl = async () =>
+      new Response(JSON.stringify({ enabled: false }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    signedOutEl.setAttribute('base-path', '/api/spotnote');
+    domEnv.win.document.body.appendChild(signedOutEl);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(domEnv.win.localStorage.getItem('spotnote:failed-batch:subj_user_a'), null);
+    signedOutEl.remove();
   });
 });

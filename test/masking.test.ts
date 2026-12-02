@@ -47,6 +47,7 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
       { label: 'spaced card', input: 'Card 4111 1111 1111 1111', secret: '4111' },
       { label: 'amex card', input: '3782 822463 10005', secret: '3782' },
       { label: 'plain 16-digit card', input: '4111111111111111', secret: '4111' },
+      { label: 'dd/mm/yyyy birth date', input: 'Born 01/02/1990', secret: '01/02/1990' },
     ];
 
     for (const tc of sensitiveCases) {
@@ -141,6 +142,20 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
     const brEl = must(brDoc.getElementById('br-text'));
     assert.equal(extractMaskedElementText(brEl), REDACTED_PLACEHOLDER);
     assert.equal(extractMaskedHtmlExcerpt(brEl), `<p id="br-text">${REDACTED_PLACEHOLDER}</p>`);
+
+    // Prose split across multiple short <p> blocks must hit the cumulative htmlExcerpt text budget
+    const { doc: splitDoc } = setupDom(`
+      <div id="multi-block">
+        <p>Block one contains fifty-eight chars of static header text.</p>
+        <p>Block two contains fifty-eight chars of customer note text.</p>
+        <p>Block three contains sixty-two chars of extra personal context.</p>
+        <p>Block four secret tail that must be redacted past budget.</p>
+      </div>
+    `);
+    const splitHtml = extractMaskedHtmlExcerpt(must(splitDoc.getElementById('multi-block')));
+    assert.ok(!splitHtml.includes('extra personal context'), splitHtml);
+    assert.ok(!splitHtml.includes('secret tail'), splitHtml);
+    assert.ok(splitHtml.includes(REDACTED_PLACEHOLDER), splitHtml);
 
     // PII embedded inside href/src pathnames must also be redacted
     assert.equal(

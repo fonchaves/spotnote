@@ -2,6 +2,12 @@ import { type PersistedFailedBatch, SPOTNOTE_SCHEMA_VERSION, type SpotnoteNote }
 
 export const DEFAULT_STORAGE_KEY = 'spotnote:failed-batch';
 
+export function scopeStorageKey(baseKey: string, subject?: string | null): string {
+  const cleanBase = baseKey.trim() || DEFAULT_STORAGE_KEY;
+  const cleanSubject = subject?.trim();
+  return cleanSubject ? `${cleanBase}:${cleanSubject}` : cleanBase;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -88,6 +94,33 @@ export function clearFailedBatch(storageKey: string, storage?: Storage | null): 
   try {
     const store = storage ?? globalThis.localStorage;
     store?.removeItem(storageKey);
+  } catch {
+    // Ignore storage access failures (e.g. private browsing restrictions).
+  }
+}
+
+/**
+ * Remove the base storage key and any user-scoped `<baseKey>:*` entries
+ * (for example, when `/status` reports `enabled: false` after sign-out).
+ */
+export function clearScopedFailedBatches(baseKey: string, storage?: Storage | null): void {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    if (!store) {
+      return;
+    }
+    const cleanBase = baseKey.trim() || DEFAULT_STORAGE_KEY;
+    const prefix = `${cleanBase}:`;
+    const keysToRemove: string[] = [cleanBase];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key?.startsWith(prefix)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      store.removeItem(key);
+    }
   } catch {
     // Ignore storage access failures (e.g. private browsing restrictions).
   }

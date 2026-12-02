@@ -3,9 +3,11 @@ import { formatErrorMessage, resolveLabels } from './locales.js';
 import { buildStableSelector } from './selector.js';
 import {
   clearFailedBatch,
+  clearScopedFailedBatches,
   DEFAULT_STORAGE_KEY,
   loadFailedBatch,
   saveFailedBatch,
+  scopeStorageKey,
 } from './storage.js';
 import { WIDGET_STYLES } from './styles.js';
 import {
@@ -148,6 +150,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _storage?: Storage | null;
   private _statusGateState: 'direct' | 'pending' | 'enabled' | 'disabled' = 'direct';
   private _statusAbort: AbortController | null = null;
+  private _userSubject?: string;
   private _layoutListenersAttached = false;
 
   private _notes: SpotnoteNote[] = [];
@@ -471,14 +474,25 @@ export class SpotnoteWidget extends BaseHTMLElement {
       }
 
       if (response.ok) {
-        const data = (await response.json()) as { enabled?: unknown };
+        const data = (await response.json()) as { enabled?: unknown; subject?: unknown };
         if (!controller.signal.aborted && this.isConnected && data?.enabled === true) {
+          this._userSubject =
+            typeof data.subject === 'string' && data.subject.trim()
+              ? data.subject.trim()
+              : undefined;
           this._statusGateState = 'enabled';
           this.mountActiveWidget();
           return;
         }
+        // User is signed out or disabled: clear stored failed batches so they cannot leak across users.
+        if (!controller.signal.aborted && this.isConnected) {
+          clearScopedFailedBatches(this.storageKey, this.getStorage());
+        }
+      } else if (response.status === 401 || response.status === 403) {
+        clearScopedFailedBatches(this.storageKey, this.getStorage());
       }
 
+      this._userSubject = undefined;
       this._statusGateState = 'disabled';
       this.exitInspectMode();
       this.detachLayoutListeners();
@@ -626,7 +640,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
       this._errorMessage = undefined;
       if (this._hasPersistedFailure) {
         this._hasPersistedFailure = false;
-        clearFailedBatch(this.storageKey, this.getStorage());
+        clearFailedBatch(this.getEffectiveStorageKey(), this.getStorage());
       }
     } else {
       this.syncPersistedFailureIfActive();
@@ -697,7 +711,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
         if (this._notes.length === 0) {
           this._panelOpen = false;
         }
-        clearFailedBatch(this.storageKey, this.getStorage());
+        clearFailedBatch(this.getEffectiveStorageKey(), this.getStorage());
         this.dispatchEvent(
           new CustomEvent('spotnote:sent', {
             bubbles: true,
@@ -756,7 +770,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     this._hasPersistedFailure = true;
     this._panelOpen = true;
     saveFailedBatch(
-      this.storageKey,
+      this.getEffectiveStorageKey(),
       {
         schemaVersion: SPOTNOTE_SCHEMA_VERSION,
         ...(this.build ? { build: this.build } : {}),
@@ -781,7 +795,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
       return;
     }
     saveFailedBatch(
-      this.storageKey,
+      this.getEffectiveStorageKey(),
       {
         schemaVersion: SPOTNOTE_SCHEMA_VERSION,
         ...(this.build ? { build: this.build } : {}),
@@ -795,7 +809,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   private restoreFailedBatch(): void {
-    const persisted = loadFailedBatch(this.storageKey, this.getStorage());
+    const persisted = loadFailedBatch(this.getEffectiveStorageKey(), this.getStorage());
     if (!persisted || persisted.notes.length === 0) {
       return;
     }
@@ -805,6 +819,10 @@ export class SpotnoteWidget extends BaseHTMLElement {
     this._errorMessage =
       persisted.errorMessage ?? formatErrorMessage(this.getResolvedLabels(), this._errorCode);
     this._panelOpen = true;
+  }
+
+  private getEffectiveStorageKey(): string {
+    return scopeStorageKey(this.storageKey, this._userSubject);
   }
 
   private getWindow(): Window | null {

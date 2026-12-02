@@ -1,9 +1,18 @@
-export const REDACTED_PLACEHOLDER = '[REDACTED]' as const;
+import {
+  containsSensitivePattern,
+  REDACTED_PLACEHOLDER,
+  redactSensitivePatterns,
+} from '../shared/redact.js';
+
+export { containsSensitivePattern, REDACTED_PLACEHOLDER, redactSensitivePatterns };
+
 export const MASK_ATTRIBUTE = 'data-spotnote-mask' as const;
 /** Maximum length for captured short static labels (longer free text is redacted). */
 export const DEFAULT_MAX_ELEMENT_TEXT_LENGTH = 80;
 /** Maximum length for an individual static text node before it is treated as long free text. */
 export const DEFAULT_MAX_STATIC_LABEL_LENGTH = 80;
+/** Cumulative non-redacted text budget across all text nodes in an HTML excerpt. */
+export const DEFAULT_MAX_HTML_TEXT_BUDGET = 160;
 export const DEFAULT_MAX_HTML_EXCERPT_LENGTH = 1_000;
 
 const STRIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
@@ -72,92 +81,6 @@ const URL_ALLOWED_ATTRIBUTES = new Set(['href', 'src']);
 const TEXT_NODE_TYPE = 3;
 const COMMENT_NODE_TYPE = 8;
 const ELEMENT_NODE_TYPE = 1;
-
-/**
- * Patterns for PII and financial identifiers redacted by default (LGPD):
- * - Email addresses
- * - Formatted CNPJ (numeric and 2026 alphanumeric format: XX.XXX.XXX/XXXX-XX)
- * - Formatted CPF (XXX.XXX.XXX-XX)
- * - Payment card-like numbers (13–19 digits with optional spaces or hyphens)
- * - Phone numbers (international +XX..., (XX) XXXX-XXXX, XX XXXXX-XXXX, XXXXX-XXXX)
- * - Unformatted numeric IDs matching CPF (11 digits), CNPJ (14 digits), or phone (10–11 digits)
- */
-const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const FORMATTED_CNPJ_PATTERN =
-  /(?<![A-Za-z0-9])[A-Za-z0-9]{2}\.[A-Za-z0-9]{3}\.[A-Za-z0-9]{3}\/[A-Za-z0-9]{4}-\d{2}(?!\d)/g;
-const FORMATTED_CPF_PATTERN = /(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)/g;
-const CARD_LIKE_PATTERN = /(?<!\d)(?:\d[ -]?){13,18}\d(?!\d)/g;
-const INTERNATIONAL_PHONE_PATTERN =
-  /(?<!\w)\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,4}(?!\d)/g;
-const PAREN_PHONE_PATTERN = /\(\d{2,3}\)\s?\d{4,5}[\s.-]?\d{4}(?!\d)/g;
-const AREA_PHONE_PATTERN = /(?<!\d)\d{2}[\s.-]\d{4,5}[\s.-]\d{4}(?!\d)/g;
-const LOCAL_PHONE_PATTERN = /(?<!\d)\d{4,5}-\d{4}(?!\d)/g;
-const UNFORMATTED_ID_OR_PHONE_PATTERN = /(?<!\d)\d{10,14}(?!\d)/g;
-
-const SENSITIVE_PATTERNS: readonly RegExp[] = [
-  EMAIL_PATTERN,
-  FORMATTED_CNPJ_PATTERN,
-  FORMATTED_CPF_PATTERN,
-  CARD_LIKE_PATTERN,
-  INTERNATIONAL_PHONE_PATTERN,
-  PAREN_PHONE_PATTERN,
-  AREA_PHONE_PATTERN,
-  LOCAL_PHONE_PATTERN,
-  UNFORMATTED_ID_OR_PHONE_PATTERN,
-];
-
-function isCardLikeMatch(match: string): boolean {
-  const digitCount = match.replace(/\D/g, '').length;
-  return digitCount >= 13 && digitCount <= 19;
-}
-
-/**
- * Returns true if the given string matches any default-redacted PII pattern
- * (email, CPF, CNPJ, phone number, or payment card-like sequence).
- */
-export function containsSensitivePattern(text: string): boolean {
-  for (const pattern of SENSITIVE_PATTERNS) {
-    pattern.lastIndex = 0;
-    if (pattern === CARD_LIKE_PATTERN) {
-      let match = pattern.exec(text);
-      while (match !== null) {
-        if (isCardLikeMatch(match[0])) {
-          pattern.lastIndex = 0;
-          return true;
-        }
-        match = pattern.exec(text);
-      }
-      pattern.lastIndex = 0;
-    } else if (pattern.test(text)) {
-      pattern.lastIndex = 0;
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Redact email addresses, CPFs, CNPJs, phone numbers, and card-like digit
- * sequences from a string before capture.
- */
-export function redactSensitivePatterns(text: string): string {
-  if (!text) {
-    return text;
-  }
-  let result = text;
-  result = result.replace(EMAIL_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(FORMATTED_CNPJ_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(FORMATTED_CPF_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(CARD_LIKE_PATTERN, (match) =>
-    isCardLikeMatch(match) ? REDACTED_PLACEHOLDER : match,
-  );
-  result = result.replace(INTERNATIONAL_PHONE_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(PAREN_PHONE_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(AREA_PHONE_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(LOCAL_PHONE_PATTERN, REDACTED_PLACEHOLDER);
-  result = result.replace(UNFORMATTED_ID_OR_PHONE_PATTERN, REDACTED_PLACEHOLDER);
-  return result;
-}
 
 /**
  * Sanitize a short static label (such as a text node or `aria-label`):
@@ -230,7 +153,7 @@ function redactMaskedNodeInPlace(cloneEl: Element): void {
  * Sanitize an `href` or `src` attribute value for captured HTML excerpts:
  * - Redacts `data:`, `mailto:`, and `tel:` URIs.
  * - Reduces `http:`/`https:` and protocol-relative URLs to origin/host + pathname
- *   with no userinfo (credentials), query string, or fragment.
+ *   with no userinfo (credentials), query string, or fragment, and redacts PII in paths.
  * - Strips query/fragment from relative paths, dropping empty/fragment-only values.
  * - Drops unknown or unsafe schemes (e.g. `javascript:`).
  */
@@ -360,10 +283,32 @@ function isLongInlineProseBlock(
   return normalized.length > maxStaticLength;
 }
 
+interface TextBudgetState {
+  remaining: number;
+}
+
+function consumeTextWithBudget(
+  rawText: string,
+  maxStaticLength: number,
+  budget: TextBudgetState,
+): string {
+  const sanitized = sanitizeStaticLabel(rawText, maxStaticLength);
+  if (!sanitized || sanitized === REDACTED_PLACEHOLDER) {
+    return sanitized;
+  }
+  if (sanitized.length > budget.remaining) {
+    budget.remaining = 0;
+    return REDACTED_PLACEHOLDER;
+  }
+  budget.remaining -= sanitized.length;
+  return sanitized;
+}
+
 function sanitizeCloneNode(
   cloneEl: Element,
-  liveEl?: Element,
-  maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+  liveEl: Element | undefined,
+  maxStaticLength: number,
+  budget: TextBudgetState,
 ): void {
   const tag = cloneEl.tagName.toUpperCase();
 
@@ -386,7 +331,7 @@ function sanitizeCloneNode(
     return;
   }
 
-  // Redact long free-text prose blocks (even when split across inline tags like <strong>/<span>).
+  // Redact long free-text prose blocks (even when split across inline tags like <strong>/<br>).
   if (isLongInlineProseBlock(liveEl ?? cloneEl, maxStaticLength)) {
     cloneEl.textContent = REDACTED_PLACEHOLDER;
     return;
@@ -405,7 +350,7 @@ function sanitizeCloneNode(
     if (child.nodeType === TEXT_NODE_TYPE) {
       const raw = child.textContent ?? '';
       if (raw.trim().length > 0) {
-        child.textContent = sanitizeStaticLabel(raw, maxStaticLength);
+        child.textContent = consumeTextWithBudget(raw, maxStaticLength, budget);
       }
       continue;
     }
@@ -420,7 +365,7 @@ function sanitizeCloneNode(
         continue;
       }
 
-      sanitizeCloneNode(childElement, correspondingLive, maxStaticLength);
+      sanitizeCloneNode(childElement, correspondingLive, maxStaticLength, budget);
     }
   }
 }
@@ -437,12 +382,13 @@ function truncateText(text: string, maxLength: number): string {
 
 /**
  * Create a sanitized detached clone of an element with all form field values,
- * `[data-spotnote-mask]` subtrees, PII patterns, long free text, and
+ * `[data-spotnote-mask]` subtrees, PII patterns, long/split free text, and
  * non-allowlisted attributes removed. Never mutates the live DOM.
  */
 export function createSanitizedClone(
   element: Element,
   maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+  maxTextBudget: number = DEFAULT_MAX_HTML_TEXT_BUDGET,
 ): Element {
   if (isInsideMaskedSubtree(element)) {
     return buildMaskedShell(element);
@@ -453,7 +399,7 @@ export function createSanitizedClone(
     return shell;
   }
   const clone = element.cloneNode(true) as Element;
-  sanitizeCloneNode(clone, element, maxStaticLength);
+  sanitizeCloneNode(clone, element, maxStaticLength, { remaining: maxTextBudget });
   return clone;
 }
 
@@ -476,7 +422,7 @@ export function extractMaskedElementText(
 
 /**
  * Extract a trimmed outerHTML excerpt after masking all sensitive content,
- * form field values, PII patterns, long free text, and non-allowlisted
+ * form field values, PII patterns, long/split free text, and non-allowlisted
  * attributes. Masking always runs before truncation.
  */
 export function extractMaskedHtmlExcerpt(
