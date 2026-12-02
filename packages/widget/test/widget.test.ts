@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { Window as HappyWindow } from 'happy-dom';
+import type { SpotnoteWidget } from '../src/spotnote-widget.js';
+import type { SpotnoteBatchRequest } from '../src/types.js';
+
+type GlobalDomSnapshot = {
+  window: unknown;
+  document: unknown;
+  HTMLElement: unknown;
+  Node: unknown;
+  Element: unknown;
+  CustomEvent: unknown;
+  customElements: unknown;
+  localStorage: unknown;
+};
+
+function installHappyDom(url = 'https://beta.example.com/dashboard') {
+  const win = new HappyWindow({ url, width: 1280, height: 800 });
+  const prev: GlobalDomSnapshot = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Node: globalThis.Node,
+    Element: globalThis.Element,
+    CustomEvent: globalThis.CustomEvent,
+    customElements: globalThis.customElements,
+    localStorage: globalThis.localStorage,
+  };
+
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    HTMLElement: win.HTMLElement,
+    Node: win.Node,
+    Element: win.Element,
+    CustomEvent: win.CustomEvent,
+    customElements: win.customElements,
+    localStorage: win.localStorage,
+  });
+
+  return {
+    win,
+    restore() {
+      Object.assign(globalThis, prev);
+      void win.happyDOM.close();
+    },
+  };
+}
+
+function mockRect(
+  win: HappyWindow,
+  el: Element,
+  rect = { x: 100, y: 200, width: 120, height: 40 },
+) {
+  el.getBoundingClientRect = () =>
+    new win.DOMRect(rect.x, rect.y, rect.width, rect.height) as unknown as DOMRect;
+}
+
+describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', () => {
+  let domEnv: ReturnType<typeof installHappyDom>;
+
+  beforeEach(() => {
+    domEnv = installHappyDom();
+  });
+
+  afterEach(() => {
+    domEnv.restore();
+  });
+
+  async function createWidget(attrs: Record<string, string> = {}): Promise<SpotnoteWidget> {
+    // Dynamically import after happy-dom globals are installed so SpotnoteWidget extends happy-dom's HTMLElement.
+    const mod = (await import(
+      `../src/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/spotnote-widget.js');
+    const tagName = `spotnote-widget-test-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+    const rawEl = domEnv.win.document.createElement(tagName);
+    for (const [k, v] of Object.entries(attrs)) {
+      rawEl.setAttribute(k, v);
+    }
+    domEnv.win.document.body.appendChild(rawEl);
+    return rawEl as unknown as SpotnoteWidget;
+  }
+
+  it('intercepts element click in inspect mode, creates/edits/removes notes, and renders anchor pins', async () => {
+    domEnv.win.document.body.innerHTML = `
+      <main>
+        <button id="host-btn" data-testid="primary-cta">Save changes</button>
+      </main>
+    `;
+    const hostBtn = domEnv.win.document.getElementById('host-btn') as unknown as Element | null;
+    assert.ok(hostBtn);
+    mockRect(domEnv.win, hostBtn);
+
+    let hostClickCount = 0;
+    hostBtn.addEventListener('click', () => {
+      hostClickCount += 1;
+    });
+
+    const widget = await createWidget({
+      endpoint: '/api/spotnote',
+      build: 'build-123',
+      locale: 'en',
+    });
+
+    const shadow = widget.shadowRoot;
+    assert.ok(shadow, 'Widget must render inside Shadow DOM');
+
+    // Enter inspect mode and click the host button
+    widget.enterInspectMode();
+    assert.equal(widget.isInspecting, true);
+
+    hostBtn.dispatchEvent(
+      new domEnv.win.MouseEvent('click', { bubbles: true, cancelable: true }) as unknown as Event,
+    );
+
+    assert.equal(hostClickCount, 0, 'Inspect mode must suppress host click handlers');
+    assert.equal(widget.isInspecting, false, 'Picking an element exits inspect mode');
+
+    // Fill composer textarea and submit
+    const composer = shadow.querySelector('form.sn-composer') as HTMLFormElement | null;
+    assert.ok(composer);
+    assert.equal(composer.getAttribute('data-open'), 'true');
+    const textarea = composer.querySelector('textarea') as HTMLTextAreaElement | null;
+    assert.ok(textarea);
+    textarea.value = 'Button contrast is too low.';
+    textarea.dispatchEvent(new domEnv.win.Event('input') as unknown as Event);
+    composer.dispatchEvent(
+      new domEnv.win.Event('submit', { bubbles: true, cancelable: true }) as unknown as Event,
+    );
+
+    assert.equal(widget.notes.length, 1);
+    const firstNote = widget.notes[0];
+    assert.ok(firstNote);
+    assert.equal(firstNote.text, 'Button contrast is too low.');
+    assert.equal(firstNote.context.selector, '[data-testid="primary-cta"]');
+
+    // Pin should be rendered and anchored to the element
+    const pins = shadow.querySelectorAll('.sn-pin');
+    assert.equal(pins.length, 1);
+    assert.equal(pins[0]?.textContent, '1');
+
+    // Edit note
+    assert.equal(widget.updateNote(firstNote.id, 'Updated contrast feedback.'), true);
+    assert.equal(widget.notes[0]?.text, 'Updated contrast feedback.');
+
+    // Remove note
+    assert.equal(widget.removeNote(firstNote.id), true);
+    assert.equal(widget.notes.length, 0);
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 0);
+  });
+
+  it('persists batch to localStorage on failure, restores on reload, and clears after successful retry', async () => {
+    domEnv.win.document.body.innerHTML = `<button data-testid="help-btn">Help</button>`;
+    const helpBtn = domEnv.win.document.querySelector(
+      '[data-testid="help-btn"]',
+    ) as unknown as Element | null;
+    assert.ok(helpBtn);
+    mockRect(domEnv.win, helpBtn);
+
+    const storageKey = 'spotnote:test-retry';
+    const widget = await createWidget({
+      endpoint: '/api/spotnote',
+      build: 'v1.2.3',
+      'storage-key': storageKey,
+      locale: 'pt-BR',
+    });
+
+    widget.addNoteForElement(helpBtn, 'O botão de ajuda está cortado.');
+
+    // Normal unsubmitted notes should NOT be stored as drafts before a failure
+    assert.equal(domEnv.win.localStorage.getItem(storageKey), null);
+
+    // First send fails with 502 UPSTREAM_ERROR
+    const sentPayloads: SpotnoteBatchRequest[] = [];
+    const errorEvents: unknown[] = [];
+    widget.addEventListener('spotnote:error', (event: Event) => {
+      errorEvents.push((event as CustomEvent).detail);
+    });
+    widget.fetchImpl = async (_url: string | URL | Request, init?: RequestInit) => {
+      sentPayloads.push(JSON.parse(String(init?.body)) as SpotnoteBatchRequest);
+      return new Response(
+        JSON.stringify({ error: { code: 'UPSTREAM_ERROR', message: 'Upstream failed' } }),
+        { status: 502, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const firstAttempt = await widget.sendBatch();
+    assert.equal(firstAttempt, false);
+    assert.equal(widget.notes.length, 1, 'Notes remain visible after failure');
+    assert.equal(errorEvents.length, 1);
+    assert.equal(sentPayloads[0]?.build, 'v1.2.3');
+
+    const storedRaw = domEnv.win.localStorage.getItem(storageKey);
+    assert.ok(storedRaw, 'Failed batch must be saved in localStorage');
+    const errorBox = widget.shadowRoot?.querySelector('.sn-error-box');
+    assert.ok(errorBox);
+    assert.equal(errorBox.getAttribute('data-open'), 'true');
+    assert.ok(errorBox.textContent?.includes('Falha ao encaminhar'), errorBox.textContent ?? '');
+
+    // Simulate reload: remove old widget and mount a fresh one with the same storage key
+    widget.remove();
+    const restoredWidget = await createWidget({
+      endpoint: '/api/spotnote',
+      build: 'v1.2.3',
+      'storage-key': storageKey,
+      locale: 'pt-BR',
+    });
+
+    assert.equal(restoredWidget.notes.length, 1, 'Failed batch must restore on remount');
+    assert.equal(restoredWidget.notes[0]?.text, 'O botão de ajuda está cortado.');
+    assert.equal(
+      restoredWidget.shadowRoot?.querySelector('.sn-error-box')?.getAttribute('data-open'),
+      'true',
+    );
+
+    // Retry succeeds -> clears notes and localStorage
+    const sentEvents: unknown[] = [];
+    restoredWidget.addEventListener('spotnote:sent', (event: Event) => {
+      sentEvents.push((event as CustomEvent).detail);
+    });
+    restoredWidget.fetchImpl = async () =>
+      new Response(JSON.stringify({ ok: true, batchId: 'b-1', noteCount: 1 }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    const retryAttempt = await restoredWidget.sendBatch();
+    assert.equal(retryAttempt, true);
+    assert.equal(restoredWidget.notes.length, 0);
+    assert.equal(domEnv.win.localStorage.getItem(storageKey), null);
+    assert.equal(sentEvents.length, 1);
+  });
+
+  it('supports custom label overrides, Escape cancel, and UI edit/remove controls', async () => {
+    domEnv.win.document.body.innerHTML = `<button data-testid="nav-btn">Home</button>`;
+    const navBtn = domEnv.win.document.querySelector(
+      '[data-testid="nav-btn"]',
+    ) as unknown as Element | null;
+    assert.ok(navBtn);
+    mockRect(domEnv.win, navBtn);
+
+    const widget = await createWidget({ endpoint: '/api/spotnote', locale: 'en' });
+    widget.labels = { inspectButton: 'Leave Feedback' };
+    const shadow = widget.shadowRoot;
+    assert.ok(shadow);
+
+    const inspectBtn = shadow.querySelector('[data-spotnote-action="inspect"]');
+    assert.ok(inspectBtn);
+    assert.equal(inspectBtn.textContent, 'Leave Feedback');
+
+    // Enter inspect mode and cancel with Escape
+    widget.enterInspectMode();
+    assert.equal(widget.isInspecting, true);
+    domEnv.win.dispatchEvent(
+      new domEnv.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    assert.equal(widget.isInspecting, false);
+
+    // Add note, edit via Shadow DOM UI, then remove via Shadow DOM UI
+    widget.addNoteForElement(navBtn, 'Initial note');
+    const editBtn = shadow.querySelector(
+      '[data-spotnote-action="edit-note"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(editBtn);
+    editBtn.click();
+
+    const editTextarea = shadow.querySelector(
+      '.sn-note-card textarea',
+    ) as HTMLTextAreaElement | null;
+    assert.ok(editTextarea);
+    editTextarea.value = 'Edited via UI';
+    editTextarea.dispatchEvent(new domEnv.win.Event('input') as unknown as Event);
+
+    const saveEditBtn = shadow.querySelector(
+      '.sn-note-card .sn-btn-primary',
+    ) as HTMLButtonElement | null;
+    assert.ok(saveEditBtn);
+    saveEditBtn.click();
+    assert.equal(widget.notes[0]?.text, 'Edited via UI');
+
+    const removeBtn = shadow.querySelector(
+      '[data-spotnote-action="remove-note"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(removeBtn);
+    removeBtn.click();
+    assert.equal(widget.notes.length, 0);
+  });
+});

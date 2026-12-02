@@ -1,0 +1,31 @@
+{
+  "name": "spotnote",
+  "private": true,
+  "type": "module",
+  "description": "Element notes widget and server handler that turns UI notes into GitHub issues via an Orca bot.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fonchaves/spotnote.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "typecheck": "npm run --workspaces typecheck",
+    "build": "npm run --workspaces build",
+    "test": "npm run --workspaces test",
+    "check": "npm run lint && npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2"
+  }
+}
