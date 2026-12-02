@@ -388,6 +388,31 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
 
     assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
     assert.equal(shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length, 3);
+
+    // Navigating to a route whose anchor mounts after pushState() returns refreshes on the next frame
+    domEnv.win.history.pushState({}, '', '/settings');
+    const settingsBtn = domEnv.win.document.createElement('button');
+    settingsBtn.setAttribute('data-testid', 'settings-save');
+    settingsBtn.textContent = 'Save settings';
+    mockRect(domEnv.win, settingsBtn as unknown as Element);
+    domEnv.win.document.body.appendChild(settingsBtn);
+    widget.addNoteForElement(settingsBtn as unknown as Element, 'Settings note.');
+
+    // Leave /settings, remove settingsBtn, then return via pushState and mount settingsBtn afterward
+    domEnv.win.history.pushState({}, '', '/dashboard');
+    settingsBtn.remove();
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
+
+    domEnv.win.history.pushState({}, '', '/settings');
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 0);
+    const remountedSettingsBtn = domEnv.win.document.createElement('button');
+    remountedSettingsBtn.setAttribute('data-testid', 'settings-save');
+    remountedSettingsBtn.textContent = 'Save settings';
+    mockRect(domEnv.win, remountedSettingsBtn as unknown as Element);
+    domEnv.win.document.body.appendChild(remountedSettingsBtn);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(shadow.querySelectorAll('.sn-pin').length, 1);
   });
 
   it('disables note editing and removal while sendBatch() is in flight, preserves unsaved edit drafts, and keeps batch on failure for retry', async () => {

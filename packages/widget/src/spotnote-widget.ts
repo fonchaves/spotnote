@@ -77,6 +77,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _composerSelector = '';
   private _flashTimer: ReturnType<typeof setTimeout> | null = null;
   private _pinRafId: number | null = null;
+  private _routeRafId: number | null = null;
   private _origPushState?: History['pushState'];
   private _origReplaceState?: History['replaceState'];
   private _wrappedPushState?: History['pushState'];
@@ -267,6 +268,10 @@ export class SpotnoteWidget extends BaseHTMLElement {
     if (this._pinRafId !== null) {
       this.getWindow()?.cancelAnimationFrame?.(this._pinRafId);
       this._pinRafId = null;
+    }
+    if (this._routeRafId !== null) {
+      this.getWindow()?.cancelAnimationFrame?.(this._routeRafId);
+      this._routeRafId = null;
     }
   }
 
@@ -936,6 +941,18 @@ export class SpotnoteWidget extends BaseHTMLElement {
       return;
     }
     this.renderAll();
+    const win = this.getWindow();
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      if (this._routeRafId !== null) {
+        win.cancelAnimationFrame?.(this._routeRafId);
+      }
+      this._routeRafId = win.requestAnimationFrame(() => {
+        this._routeRafId = null;
+        if (this.isConnected) {
+          this.renderAll();
+        }
+      });
+    }
   };
 
   private readonly schedulePinReposition = (): void => {
