@@ -1,0 +1,802 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import { createSpotnote } from '../src/next.js';
+import {
+  ADMIN_CSP_HEADER,
+  CSRF_COOKIE_NAME,
+  createSpotnoteServer,
+  LATEST_SCHEMA_VERSION,
+  type RateLimitStore,
+  SPOTNOTE_SCHEMA_VERSION,
+  type SpotnoteServer,
+  type SpotnoteServerOptions,
+  SpotnoteStore,
+  type SpotnoteUser,
+  type SpotnoteWebhookPayload,
+  UNTRUSTED_DATA_NOTICE,
+} from '../src/server.js';
+
+function makeBatchBody(overrides?: Record<string, unknown>) {
+  return {
+    schemaVersion: SPOTNOTE_SCHEMA_VERSION,
+    build: 'sha-123456',
+    notes: [
+      {
+        id: 'n-1',
+        text: 'Align label with the input field.',
+        capturedAt: '2026-12-02T01:45:00.000Z',
+        context: {
+          tag: 'div',
+          role: 'region',
+          ariaLabel: 'Monthly revenue',
+          testId: 'metric-card',
+          url: 'https://beta.my-app.example/dashboard',
+          route: '/dashboard',
+          selector: '[data-testid="metric-card"]',
+          domPath: 'html > body > main > section > div',
+          elementText: 'Monthly revenue',
+          htmlExcerpt: '<div data-testid="metric-card" role="region">Monthly revenue</div>',
+          boundingBox: { x: 24, y: 80, width: 300, height: 120 },
+          viewport: { width: 1440, height: 900, scrollX: 0, scrollY: 0, devicePixelRatio: 2 },
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeNotesRequest(
+  body: unknown,
+  headers: Record<string, string> = { 'content-type': 'application/json' },
+  url = 'https://beta.my-app.example/api/spotnote/notes',
+): Request {
+  return new Request(url, {
+    method: 'POST',
+    headers,
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+function extractCsrfFromAdminGet(
+  response: Response,
+  html: string,
+): {
+  cookieHeader: string;
+  csrfToken: string;
+} {
+  const setCookie = response.headers.get('set-cookie') ?? '';
+  const cookieMatch = setCookie.match(new RegExp(`${CSRF_COOKIE_NAME}=([^;]+)`));
+  assert.ok(cookieMatch?.[1], `Expected ${CSRF_COOKIE_NAME} Set-Cookie header, got: ${setCookie}`);
+
+  const inputMatch = html.match(/name="_csrf"\s+value="([^"]+)"/);
+  assert.ok(inputMatch?.[1], 'Expected hidden _csrf input in admin HTML');
+  assert.equal(cookieMatch[1], inputMatch[1], 'Cookie token and hidden form token must match');
+
+  return {
+    cookieHeader: `${CSRF_COOKIE_NAME}=${cookieMatch[1]}`,
+    csrfToken: inputMatch[1],
+  };
+}
+
+function makeAdminPost(
+  params: Record<string, string>,
+  options: {
+    cookie?: string;
+    origin?: string | null;
+    referer?: string;
+    secFetchSite?: string;
+    contentType?: string;
+    url?: string;
+  } = {},
+): Request {
+  const headers = new Headers();
+  if (options.contentType !== undefined) {
+    headers.set('content-type', options.contentType);
+  } else {
+    headers.set('content-type', 'application/x-www-form-urlencoded');
+  }
+  if (options.cookie) {
+    headers.set('cookie', options.cookie);
+  }
+  if (options.origin !== null) {
+    headers.set('origin', options.origin ?? 'https://beta.my-app.example');
+  }
+  if (options.referer) {
+    headers.set('referer', options.referer);
+  }
+  if (options.secFetchSite) {
+    headers.set('sec-fetch-site', options.secFetchSite);
+  }
+
+  return new Request(options.url ?? 'https://beta.my-app.example/api/spotnote/admin', {
+    method: 'POST',
+    headers,
+    body: new URLSearchParams(params).toString(),
+  });
+}
+
+const ADMIN_USER: SpotnoteUser = {
+  id: 'usr_admin',
+  email: 'admin@my-app.example',
+  isAdmin: true,
+};
+
+const REGULAR_USER: SpotnoteUser = {
+  id: 'usr_42',
+  email: 'alice@my-app.example',
+  isAdmin: false,
+};
+
+describe('createSpotnoteServer & createSpotnote', () => {
+  const serversToClose: SpotnoteServer[] = [];
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (serversToClose.length > 0) {
+      serversToClose.pop()?.close();
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  function makeTempDbPath(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'spotnote-test-'));
+    tempDirs.push(dir);
+    return join(dir, 'nested', 'spotnote.sqlite');
+  }
+
+  function createTestServer(overrides: Partial<SpotnoteServerOptions> = {}) {
+    const capturedCalls: Array<{
+      url: string;
+      init: RequestInit;
+      payload: SpotnoteWebhookPayload;
+    }> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const payload = JSON.parse(String(init?.body ?? '{}')) as SpotnoteWebhookPayload;
+      capturedCalls.push({ url, init: init ?? {}, payload });
+      return new Response(JSON.stringify({ received: true }), { status: 202 });
+    };
+
+    const server = createSpotnoteServer({
+      project: 'my-app',
+      repo: 'my-org/my-app',
+      build: 'fallback-build',
+      webhookUrl: 'https://orca.internal.example/webhooks/my-app-secret-hook',
+      dbPath: ':memory:',
+      getUser: () => REGULAR_USER,
+      fetch: mockFetch,
+      now: () => Date.parse('2026-12-02T02:00:00.000Z'),
+      generateBatchId: () => 'batch-fixed-uuid',
+      ...overrides,
+    });
+    serversToClose.push(server);
+
+    return { server, capturedCalls };
+  }
+
+  async function enableEmailViaAdmin(
+    server: SpotnoteServer,
+    email: string,
+    adminHeader?: Record<string, string>,
+  ): Promise<void> {
+    const getRes = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin', {
+        method: 'GET',
+        headers: adminHeader,
+      }),
+    );
+    assert.equal(getRes.status, 200);
+    const html = await getRes.text();
+    const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(getRes, html);
+
+    const postReq = makeAdminPost(
+      { _csrf: csrfToken, action: 'enable', email },
+      { cookie: cookieHeader },
+    );
+    if (adminHeader) {
+      for (const [k, v] of Object.entries(adminHeader)) {
+        postReq.headers.set(k, v);
+      }
+    }
+    const postRes = await server.handler(postReq);
+    assert.equal(postRes.status, 303);
+    assert.equal(postRes.headers.get('location'), '/api/spotnote/admin?notice=enabled');
+  }
+
+  it('validates configuration options on creation', () => {
+    assert.throws(() =>
+      createSpotnoteServer({
+        project: '   ',
+        getUser: () => null,
+      }),
+    );
+    assert.throws(() =>
+      createSpotnoteServer({
+        project: 'my-app',
+        webhookUrl: 'ftp://example.com/hook',
+        getUser: () => null,
+      }),
+    );
+  });
+
+  it('warns and falls back to an in-memory SQLite database when SPOTNOTE_DB_PATH is unset', async () => {
+    const previousEnv = process.env.SPOTNOTE_DB_PATH;
+    delete process.env.SPOTNOTE_DB_PATH;
+    const warnings: string[] = [];
+
+    try {
+      const { server } = createTestServer({
+        dbPath: undefined,
+        getUser: () => ADMIN_USER,
+        onWarn: (msg) => warnings.push(msg),
+      });
+
+      const statusBefore = await server.handler(
+        new Request('https://beta.my-app.example/api/spotnote/status'),
+      );
+      assert.equal(statusBefore.status, 200);
+      assert.deepEqual(await statusBefore.json(), { enabled: false });
+      assert.equal(warnings.length, 1);
+      assert.ok(warnings[0]?.includes('SPOTNOTE_DB_PATH'));
+      assert.ok(warnings[0]?.includes('in-memory'));
+
+      await enableEmailViaAdmin(server, ADMIN_USER.email);
+      const statusAfter = await server.handler(
+        new Request('https://beta.my-app.example/api/spotnote/status'),
+      );
+      assert.deepEqual(await statusAfter.json(), { enabled: true });
+    } finally {
+      if (previousEnv !== undefined) {
+        process.env.SPOTNOTE_DB_PATH = previousEnv;
+      }
+    }
+  });
+
+  it('persists enabled/disabled users across separate SQLite handler instances and isolates projects', async () => {
+    const dbPath = makeTempDbPath();
+
+    // Instance 1: enable Alice for project "my-app"
+    const s1 = createTestServer({
+      project: 'my-app',
+      dbPath,
+      getUser: (req) => (req.headers.get('x-role') === 'admin' ? ADMIN_USER : REGULAR_USER),
+    });
+    await enableEmailViaAdmin(s1.server, 'Alice@MY-APP.example', { 'x-role': 'admin' });
+    s1.server.close();
+
+    // Verify migration version in SQLite directly
+    const directStore = new SpotnoteStore({ dbPath });
+    assert.equal(directStore.getSchemaVersion(), LATEST_SCHEMA_VERSION);
+    assert.equal(directStore.isUserEnabled('my-app', 'alice@my-app.example'), true);
+    assert.equal(directStore.isUserEnabled('other-app', 'alice@my-app.example'), false);
+    directStore.close();
+
+    // Instance 2 (fresh handler on same SQLite file): Alice is enabled in my-app and can submit notes
+    const s2 = createTestServer({
+      project: 'my-app',
+      dbPath,
+      getUser: (req) => (req.headers.get('x-role') === 'admin' ? ADMIN_USER : REGULAR_USER),
+    });
+    const status2 = await s2.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/status'),
+    );
+    assert.equal(status2.status, 200);
+    assert.deepEqual(await status2.json(), { enabled: true });
+
+    const noteRes = await s2.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(noteRes.status, 202);
+    assert.equal(s2.capturedCalls.length, 1);
+
+    // Instance for another project sharing the same DB file sees Alice as disabled
+    const otherProject = createTestServer({
+      project: 'other-app',
+      dbPath,
+      getUser: () => REGULAR_USER,
+    });
+    const otherStatus = await otherProject.server.handler(
+      new Request('https://beta.other-app.example/api/spotnote/status'),
+    );
+    assert.deepEqual(await otherStatus.json(), { enabled: false });
+    otherProject.server.close();
+
+    // Disable Alice via admin POST in instance 2
+    const adminGet = await s2.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin', {
+        headers: { 'x-role': 'admin' },
+      }),
+    );
+    const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(adminGet, await adminGet.text());
+    const disableReq = makeAdminPost(
+      { _csrf: csrfToken, action: 'disable', email: 'alice@my-app.example' },
+      { cookie: cookieHeader },
+    );
+    disableReq.headers.set('x-role', 'admin');
+    const disableRes = await s2.server.handler(disableReq);
+    assert.equal(disableRes.status, 303);
+    assert.equal(disableRes.headers.get('location'), '/api/spotnote/admin?notice=disabled');
+    s2.server.close();
+
+    // Instance 3: Alice is now disabled and rejected with 403 on /notes
+    const s3 = createTestServer({
+      project: 'my-app',
+      dbPath,
+      getUser: () => REGULAR_USER,
+    });
+    const status3 = await s3.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/status'),
+    );
+    assert.deepEqual(await status3.json(), { enabled: false });
+
+    const forbiddenRes = await s3.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(forbiddenRes.status, 403);
+  });
+
+  it('enforces auth on /status, /notes, and /admin (including getUser errors and invalid fields)', async () => {
+    const anon = createTestServer({ getUser: () => null });
+
+    // /status returns { enabled: false } for anonymous users
+    const stAnon = await anon.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/status'),
+    );
+    assert.equal(stAnon.status, 200);
+    assert.deepEqual(await stAnon.json(), { enabled: false });
+
+    // /notes returns 401
+    const notesAnon = await anon.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(notesAnon.status, 401);
+    assert.equal(anon.capturedCalls.length, 0);
+
+    // /admin and /admin/styles.css return 401 for anonymous
+    const adminAnon = await anon.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin'),
+    );
+    assert.equal(adminAnon.status, 401);
+    const cssAnon = await anon.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin/styles.css'),
+    );
+    assert.equal(cssAnon.status, 401);
+
+    // Non-admin authenticated user gets 403 on /admin and /admin/styles.css
+    const regular = createTestServer({ getUser: () => REGULAR_USER });
+    const adminNonAdmin = await regular.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin'),
+    );
+    assert.equal(adminNonAdmin.status, 403);
+    const cssNonAdmin = await regular.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin/styles.css'),
+    );
+    assert.equal(cssNonAdmin.status, 403);
+
+    // Throwing getUser fails closed with 500
+    let errorStage = '';
+    const broken = createTestServer({
+      getUser: () => {
+        throw new Error('session store offline');
+      },
+      onError: (_err, ctx) => {
+        errorStage = ctx.stage;
+      },
+    });
+    const r500 = await broken.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r500.status, 500);
+    assert.equal(errorStage, 'auth');
+
+    // Invalid user email/id fails closed with 500
+    const badUser = createTestServer({
+      getUser: () => ({ id: '   ', email: 'not-an-email', isAdmin: true }),
+    });
+    const badRes = await badUser.server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin'),
+    );
+    assert.equal(badRes.status, 500);
+  });
+
+  it('serves a strict-CSP zero-JS admin HTML page and enforces same-origin + CSRF protection on POST /admin', async () => {
+    let activeUser: SpotnoteUser = ADMIN_USER;
+    const { server } = createTestServer({
+      project: 'my-app <script>alert(1)</script>',
+      getUser: () => activeUser,
+    });
+
+    const getRes = await server.handler(new Request('https://beta.my-app.example/api/spotnote/admin'));
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers.get('content-security-policy'), ADMIN_CSP_HEADER);
+    assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(getRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(getRes.headers.get('cache-control'), 'no-store');
+    const setCookie = getRes.headers.get('set-cookie') ?? '';
+    assert.ok(setCookie.includes('HttpOnly'));
+    assert.ok(setCookie.includes('SameSite=Strict'));
+    assert.ok(setCookie.includes('Secure'));
+
+    const html = await getRes.text();
+    assert.ok(!html.includes('<script'), 'Admin HTML must contain zero script tags');
+    assert.ok(!html.includes('style='), 'Admin HTML must contain zero inline style attributes');
+    assert.ok(html.includes('href="/api/spotnote/admin/styles.css"'));
+    assert.ok(
+      html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'),
+      'Project name must be escaped',
+    );
+
+    const cssRes = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin/styles.css'),
+    );
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get('content-type'), 'text/css; charset=utf-8');
+
+    const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(getRes, html);
+
+    // 1. Reject cross-origin Origin header
+    const crossOrigin = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader, origin: 'https://evil.example' },
+      ),
+    );
+    assert.equal(crossOrigin.status, 403);
+
+    // 2. Reject Origin: null
+    const nullOrigin = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader, origin: 'null' },
+      ),
+    );
+    assert.equal(nullOrigin.status, 403);
+
+    // 3. Reject Sec-Fetch-Site: cross-site
+    const crossSite = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader, secFetchSite: 'cross-site' },
+      ),
+    );
+    assert.equal(crossSite.status, 403);
+
+    // 4. Reject missing Origin/Referer/Sec-Fetch-Site
+    const missingOrigin = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader, origin: null },
+      ),
+    );
+    assert.equal(missingOrigin.status, 403);
+
+    // 5. Reject missing or mismatched CSRF token
+    const missingCsrf = await server.handler(
+      makeAdminPost({ action: 'enable', email: 'bob@my-app.example' }, { cookie: cookieHeader }),
+    );
+    assert.equal(missingCsrf.status, 403);
+
+    const mismatchedCsrf = await server.handler(
+      makeAdminPost(
+        { _csrf: 'wrong-token', action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader },
+      ),
+    );
+    assert.equal(mismatchedCsrf.status, 403);
+
+    // 6. Reject token bound to a different admin user
+    activeUser = { id: 'usr_other_admin', email: 'other@my-app.example', isAdmin: true };
+    const wrongUserRes = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        { cookie: cookieHeader },
+      ),
+    );
+    assert.equal(wrongUserRes.status, 403);
+    activeUser = ADMIN_USER;
+
+    // 7. Accept valid same-origin + matching CSRF token, including reverse-proxy HTTPS origin
+    const validRes = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+        {
+          cookie: cookieHeader,
+          url: 'http://beta.my-app.example/api/spotnote/admin',
+          origin: 'https://beta.my-app.example',
+        },
+      ),
+    );
+    // Without x-forwarded-proto=https, http vs https origin mismatches -> rejected!
+    assert.equal(validRes.status, 403);
+
+    const proxiedReq = makeAdminPost(
+      { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+      {
+        cookie: cookieHeader,
+        url: 'http://beta.my-app.example/api/spotnote/admin',
+        origin: 'https://beta.my-app.example',
+      },
+    );
+    proxiedReq.headers.set('x-forwarded-proto', 'https');
+    const proxiedRes = await server.handler(proxiedReq);
+    assert.equal(proxiedRes.status, 303);
+
+    // Next.js standalone internal bind URL with Host + X-Forwarded-Proto headers
+    const standaloneProxyReq = makeAdminPost(
+      { _csrf: csrfToken, action: 'enable', email: 'bob@my-app.example' },
+      {
+        cookie: cookieHeader,
+        url: 'http://0.0.0.0:3000/api/spotnote/admin',
+        origin: 'https://beta.my-app.example',
+      },
+    );
+    standaloneProxyReq.headers.set('host', 'beta.my-app.example');
+    standaloneProxyReq.headers.set('x-forwarded-proto', 'https');
+    const standaloneProxyRes = await server.handler(standaloneProxyReq);
+    assert.equal(standaloneProxyRes.status, 303);
+
+    // Verify remove action also works
+    const removeRes = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'remove', email: 'bob@my-app.example' },
+        { cookie: cookieHeader },
+      ),
+    );
+    assert.equal(removeRes.status, 303);
+    assert.equal(removeRes.headers.get('location'), '/api/spotnote/admin?notice=removed');
+  });
+
+  it('enforces per-user rate limit and supports pluggable stores on /notes', async () => {
+    let currentTime = Date.parse('2026-12-02T02:00:00.000Z');
+    const { server } = createTestServer({
+      getUser: () => ADMIN_USER,
+      now: () => currentTime,
+      rateLimit: { limit: 2, windowMs: 30_000 },
+    });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    const r1 = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r1.status, 202);
+    assert.equal(r1.headers.get('x-ratelimit-remaining'), '1');
+
+    const r2 = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r2.status, 202);
+    assert.equal(r2.headers.get('x-ratelimit-remaining'), '0');
+
+    const r3 = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r3.status, 429);
+    assert.equal(r3.headers.get('retry-after'), '30');
+    const errBody = (await r3.json()) as { error: { code: string; retryAfterSeconds: number } };
+    assert.equal(errBody.error.code, 'RATE_LIMITED');
+    assert.equal(errBody.error.retryAfterSeconds, 30);
+
+    currentTime += 31_000;
+    const r4 = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r4.status, 202);
+
+    const brokenStore: RateLimitStore = {
+      consume() {
+        throw new Error('store offline');
+      },
+    };
+    const failing = createTestServer({
+      getUser: () => ADMIN_USER,
+      rateLimit: { store: brokenStore },
+    });
+    await enableEmailViaAdmin(failing.server, ADMIN_USER.email);
+    const r503 = await failing.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r503.status, 503);
+    assert.equal(
+      ((await r503.json()) as { error: { code: string } }).error.code,
+      'SERVICE_UNAVAILABLE',
+    );
+  });
+
+  it('rejects non-JSON Content-Type, cross-origin /notes, oversized bodies, malformed JSON, and invalid schema', async () => {
+    const { server } = createTestServer({
+      getUser: () => ADMIN_USER,
+      limits: { maxBodyBytes: 256 },
+    });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    const crossOrigin = await server.handler(
+      makeNotesRequest(makeBatchBody(), {
+        'content-type': 'application/json',
+        origin: 'https://evil.example',
+      }),
+    );
+    assert.equal(crossOrigin.status, 403);
+
+    const badCt = await server.handler(
+      makeNotesRequest(makeBatchBody(), { 'content-type': 'text/plain' }),
+    );
+    assert.equal(badCt.status, 415);
+
+    const tooLargeHeader = await server.handler(
+      makeNotesRequest('{}', {
+        'content-type': 'application/json',
+        'content-length': '999999',
+      }),
+    );
+    assert.equal(tooLargeHeader.status, 413);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('x'.repeat(300)));
+        controller.close();
+      },
+    });
+    const streamedRequest = new Request('https://beta.my-app.example/api/spotnote/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    const tooLargeStream = await server.handler(streamedRequest);
+    assert.equal(tooLargeStream.status, 413);
+
+    const invalidJson = await server.handler(makeNotesRequest('{bad json'));
+    assert.equal(invalidJson.status, 400);
+    assert.equal(
+      ((await invalidJson.json()) as { error: { code: string } }).error.code,
+      'INVALID_JSON',
+    );
+
+    const normal = createTestServer({ getUser: () => ADMIN_USER });
+    await enableEmailViaAdmin(normal.server, ADMIN_USER.email);
+    const invalidPayload = await normal.server.handler(
+      makeNotesRequest(makeBatchBody({ notes: [] })),
+    );
+    assert.equal(invalidPayload.status, 400);
+    const body = (await invalidPayload.json()) as {
+      error: { code: string; details?: Array<{ path: string }> };
+    };
+    assert.equal(body.error.code, 'VALIDATION_ERROR');
+    assert.ok(body.error.details && body.error.details.length > 0);
+  });
+
+  it('forwards enriched payload to webhookUrl matching webhook-payload.schema.json and never leaks email or webhookUrl', async () => {
+    const { server, capturedCalls } = createTestServer({
+      getUser: () => ADMIN_USER,
+      webhookHeaders: { Authorization: 'Bearer test-hook-auth' },
+    });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    const response = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(response.status, 202);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      batchId: 'batch-fixed-uuid',
+      noteCount: 1,
+    });
+
+    assert.equal(capturedCalls.length, 1);
+    const call = capturedCalls[0];
+    assert.ok(call);
+    assert.equal(call.url, 'https://orca.internal.example/webhooks/my-app-secret-hook');
+
+    const payload = call.payload;
+    assert.equal(payload.schemaVersion, 1);
+    assert.equal(payload.batchId, 'batch-fixed-uuid');
+    assert.equal(payload.submittedAt, '2026-12-02T02:00:00.000Z');
+    assert.equal(payload.untrustedDataNotice, UNTRUSTED_DATA_NOTICE);
+    assert.deepEqual(payload.app, {
+      name: 'my-app',
+      repo: 'my-org/my-app',
+      build: 'sha-123456',
+    });
+    assert.deepEqual(payload.reporter, { userId: 'usr_admin' });
+    assert.ok(
+      !JSON.stringify(payload).includes(ADMIN_USER.email),
+      'Webhook payload must never leak reporter email',
+    );
+
+    const schemaPath = resolve(process.cwd(), 'docs/webhook-payload.schema.json');
+    const schema = JSON.parse(readFileSync(schemaPath, 'utf-8')) as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
+    for (const reqKey of schema.required) {
+      assert.ok(reqKey in payload, `Missing required webhook key from schema: ${reqKey}`);
+    }
+    for (const actualKey of Object.keys(payload)) {
+      assert.ok(
+        actualKey in schema.properties,
+        `Forwarded payload contains key not declared in schema: ${actualKey}`,
+      );
+    }
+
+    // Upstream errors and timeouts never leak webhookUrl
+    const secretUrl = 'https://orca.internal.example/webhooks/super-secret-path';
+    const failing = createTestServer({
+      getUser: () => ADMIN_USER,
+      webhookUrl: secretUrl,
+      fetch: async () => new Response('upstream secret debug details', { status: 500 }),
+    });
+    await enableEmailViaAdmin(failing.server, ADMIN_USER.email);
+    const r502 = await failing.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r502.status, 502);
+    const text502 = await r502.text();
+    assert.ok(!text502.includes(secretUrl));
+    assert.ok(!text502.includes('upstream secret debug'));
+
+    const timingOut = createTestServer({
+      getUser: () => ADMIN_USER,
+      webhookUrl: secretUrl,
+      fetch: async () => {
+        const err = new Error('The operation timed out.');
+        err.name = 'TimeoutError';
+        throw err;
+      },
+    });
+    await enableEmailViaAdmin(timingOut.server, ADMIN_USER.email);
+    const r504 = await timingOut.server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(r504.status, 504);
+    assert.equal(
+      ((await r504.json()) as { error: { code: string } }).error.code,
+      'UPSTREAM_TIMEOUT',
+    );
+  });
+
+  it('works via the @fonchaves/spotnote/next createSpotnote adapter with Next.js App Router params', async () => {
+    const dbPath = makeTempDbPath();
+    const nextRoute = createSpotnote({
+      project: 'my-app',
+      dbPath,
+      webhookUrl: 'https://orca.internal.example/webhooks/my-app',
+      getUser: () => ADMIN_USER,
+      fetch: async () => new Response(JSON.stringify({ ok: true }), { status: 202 }),
+    });
+
+    try {
+      // Next.js 15/16 passes params as a Promise
+      const statusRes = await nextRoute.GET(
+        new Request('https://beta.my-app.example/custom-prefix/status'),
+        { params: Promise.resolve({ path: ['status'] }) },
+      );
+      assert.equal(statusRes.status, 200);
+      assert.deepEqual(await statusRes.json(), { enabled: false });
+
+      // Next.js 14 passes params as a plain object
+      const adminGet = await nextRoute.GET(
+        new Request('https://beta.my-app.example/custom-prefix/admin'),
+        { params: { path: ['admin'] } },
+      );
+      assert.equal(adminGet.status, 200);
+      const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(adminGet, await adminGet.text());
+
+      const adminPost = await nextRoute.POST(
+        makeAdminPost(
+          { _csrf: csrfToken, action: 'enable', email: ADMIN_USER.email },
+          {
+            cookie: cookieHeader,
+            url: 'https://beta.my-app.example/custom-prefix/admin',
+          },
+        ),
+        { params: Promise.resolve({ path: ['admin'] }) },
+      );
+      assert.equal(adminPost.status, 303);
+      assert.equal(adminPost.headers.get('location'), '/custom-prefix/admin?notice=enabled');
+
+      const notesRes = await nextRoute.POST(
+        makeNotesRequest(
+          makeBatchBody(),
+          { 'content-type': 'application/json' },
+          'https://beta.my-app.example/custom-prefix/notes',
+        ),
+        { params: Promise.resolve({ path: ['notes'] }) },
+      );
+      assert.equal(notesRes.status, 202);
+
+      const unknownRes = await nextRoute.GET(
+        new Request('https://beta.my-app.example/custom-prefix/unknown'),
+        { params: Promise.resolve({ path: ['unknown'] }) },
+      );
+      assert.equal(unknownRes.status, 404);
+    } finally {
+      nextRoute.close();
+    }
+  });
+});

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: Lint, typecheck, build, and test
+    name: Lint, typecheck, build, test, and pack check
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -41,3 +41,6 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Check packed tarball contents
+        run: npm run check:pack

@@ -1,0 +1,487 @@
+export const REDACTED_PLACEHOLDER = '[REDACTED]' as const;
+export const MASK_ATTRIBUTE = 'data-spotnote-mask' as const;
+/** Maximum length for captured short static labels (longer free text is redacted). */
+export const DEFAULT_MAX_ELEMENT_TEXT_LENGTH = 80;
+/** Maximum length for an individual static text node before it is treated as long free text. */
+export const DEFAULT_MAX_STATIC_LABEL_LENGTH = 80;
+export const DEFAULT_MAX_HTML_EXCERPT_LENGTH = 1_000;
+
+const STRIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+const FORM_VALUE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+const INLINE_TEXT_TAGS = new Set([
+  'A',
+  'ABBR',
+  'B',
+  'BDI',
+  'BDO',
+  'CITE',
+  'CODE',
+  'DATA',
+  'EM',
+  'I',
+  'KBD',
+  'MARK',
+  'Q',
+  'S',
+  'SAMP',
+  'SMALL',
+  'SPAN',
+  'STRONG',
+  'SUB',
+  'SUP',
+  'TIME',
+  'U',
+]);
+
+const ARIA_FORM_ROLES = new Set([
+  'textbox',
+  'searchbox',
+  'combobox',
+  'listbox',
+  'slider',
+  'spinbutton',
+  'checkbox',
+  'radio',
+  'switch',
+  'progressbar',
+  'meter',
+  'scrollbar',
+]);
+
+/** Structural attributes allowed on non-masked nodes in captured HTML excerpts. */
+const BASE_ALLOWED_ATTRIBUTES = new Set([
+  'id',
+  'class',
+  'role',
+  'type',
+  'name',
+  'for',
+  'data-testid',
+  'data-test-id',
+  'data-test',
+]);
+
+/** Labeling attributes allowed only on non-masked, non-form elements. */
+const NON_FORM_ALLOWED_ATTRIBUTES = new Set(['aria-label', 'aria-labelledby']);
+
+/** URL attributes allowed only on non-masked, non-form elements after sanitization. */
+const URL_ALLOWED_ATTRIBUTES = new Set(['href', 'src']);
+
+const TEXT_NODE_TYPE = 3;
+const COMMENT_NODE_TYPE = 8;
+const ELEMENT_NODE_TYPE = 1;
+
+/**
+ * Patterns for PII and financial identifiers redacted by default (LGPD):
+ * - Email addresses
+ * - Formatted CNPJ (numeric and 2026 alphanumeric format: XX.XXX.XXX/XXXX-XX)
+ * - Formatted CPF (XXX.XXX.XXX-XX)
+ * - Payment card-like numbers (13–19 digits with optional spaces or hyphens)
+ * - Phone numbers (international +XX..., (XX) XXXX-XXXX, XX XXXXX-XXXX, XXXXX-XXXX)
+ * - Unformatted numeric IDs matching CPF (11 digits), CNPJ (14 digits), or phone (10–11 digits)
+ */
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const FORMATTED_CNPJ_PATTERN =
+  /(?<![A-Za-z0-9])[A-Za-z0-9]{2}\.[A-Za-z0-9]{3}\.[A-Za-z0-9]{3}\/[A-Za-z0-9]{4}-\d{2}(?!\d)/g;
+const FORMATTED_CPF_PATTERN = /(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)/g;
+const CARD_LIKE_PATTERN = /(?<!\d)(?:\d[ -]?){13,18}\d(?!\d)/g;
+const INTERNATIONAL_PHONE_PATTERN =
+  /(?<!\w)\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,4}(?!\d)/g;
+const PAREN_PHONE_PATTERN = /\(\d{2,3}\)\s?\d{4,5}[\s.-]?\d{4}(?!\d)/g;
+const AREA_PHONE_PATTERN = /(?<!\d)\d{2}[\s.-]\d{4,5}[\s.-]\d{4}(?!\d)/g;
+const LOCAL_PHONE_PATTERN = /(?<!\d)\d{4,5}-\d{4}(?!\d)/g;
+const UNFORMATTED_ID_OR_PHONE_PATTERN = /(?<!\d)\d{10,14}(?!\d)/g;
+
+const SENSITIVE_PATTERNS: readonly RegExp[] = [
+  EMAIL_PATTERN,
+  FORMATTED_CNPJ_PATTERN,
+  FORMATTED_CPF_PATTERN,
+  CARD_LIKE_PATTERN,
+  INTERNATIONAL_PHONE_PATTERN,
+  PAREN_PHONE_PATTERN,
+  AREA_PHONE_PATTERN,
+  LOCAL_PHONE_PATTERN,
+  UNFORMATTED_ID_OR_PHONE_PATTERN,
+];
+
+function isCardLikeMatch(match: string): boolean {
+  const digitCount = match.replace(/\D/g, '').length;
+  return digitCount >= 13 && digitCount <= 19;
+}
+
+/**
+ * Returns true if the given string matches any default-redacted PII pattern
+ * (email, CPF, CNPJ, phone number, or payment card-like sequence).
+ */
+export function containsSensitivePattern(text: string): boolean {
+  for (const pattern of SENSITIVE_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern === CARD_LIKE_PATTERN) {
+      let match = pattern.exec(text);
+      while (match !== null) {
+        if (isCardLikeMatch(match[0])) {
+          pattern.lastIndex = 0;
+          return true;
+        }
+        match = pattern.exec(text);
+      }
+      pattern.lastIndex = 0;
+    } else if (pattern.test(text)) {
+      pattern.lastIndex = 0;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Redact email addresses, CPFs, CNPJs, phone numbers, and card-like digit
+ * sequences from a string before capture.
+ */
+export function redactSensitivePatterns(text: string): string {
+  if (!text) {
+    return text;
+  }
+  let result = text;
+  result = result.replace(EMAIL_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(FORMATTED_CNPJ_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(FORMATTED_CPF_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(CARD_LIKE_PATTERN, (match) =>
+    isCardLikeMatch(match) ? REDACTED_PLACEHOLDER : match,
+  );
+  result = result.replace(INTERNATIONAL_PHONE_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(PAREN_PHONE_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(AREA_PHONE_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(LOCAL_PHONE_PATTERN, REDACTED_PLACEHOLDER);
+  result = result.replace(UNFORMATTED_ID_OR_PHONE_PATTERN, REDACTED_PLACEHOLDER);
+  return result;
+}
+
+/**
+ * Sanitize a short static label (such as a text node or `aria-label`):
+ * collapses whitespace, redacts PII patterns, and replaces long free text
+ * exceeding `maxStaticLength` with `[REDACTED]`.
+ */
+export function sanitizeStaticLabel(
+  rawText: string,
+  maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+): string {
+  const normalized = rawText.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return '';
+  }
+  if (normalized.length > maxStaticLength) {
+    return REDACTED_PLACEHOLDER;
+  }
+  return redactSensitivePatterns(normalized);
+}
+
+export function isInsideMaskedSubtree(element: Element): boolean {
+  return element.closest(`[${MASK_ATTRIBUTE}]`) !== null;
+}
+
+export function isContentEditableElement(element: Element): boolean {
+  const attr = element.getAttribute('contenteditable');
+  if (attr !== null) {
+    return attr.trim().toLowerCase() !== 'false';
+  }
+  const htmlEl = element as HTMLElement;
+  return htmlEl.isContentEditable === true;
+}
+
+function isAriaFormControl(element: Element): boolean {
+  const role = element.getAttribute('role')?.trim().toLowerCase();
+  return role !== undefined && ARIA_FORM_ROLES.has(role);
+}
+
+export function isFormFieldElement(element: Element): boolean {
+  if (FORM_VALUE_TAGS.has(element.tagName.toUpperCase())) {
+    return true;
+  }
+  if (isContentEditableElement(element)) {
+    return true;
+  }
+  return isAriaFormControl(element);
+}
+
+/**
+ * Build a minimal redacted shell for any element inside `[data-spotnote-mask]`.
+ * Strips all attributes so user-derived attribute values can never bypass masking.
+ */
+function buildMaskedShell(element: Element): Element {
+  const doc = element.ownerDocument;
+  const shell = doc.createElement(element.tagName.toLowerCase());
+  shell.setAttribute(MASK_ATTRIBUTE, '');
+  shell.textContent = REDACTED_PLACEHOLDER;
+  return shell;
+}
+
+function redactMaskedNodeInPlace(cloneEl: Element): void {
+  for (const attr of Array.from(cloneEl.attributes)) {
+    cloneEl.removeAttribute(attr.name);
+  }
+  cloneEl.setAttribute(MASK_ATTRIBUTE, '');
+  cloneEl.textContent = REDACTED_PLACEHOLDER;
+}
+
+/**
+ * Sanitize an `href` or `src` attribute value for captured HTML excerpts:
+ * - Redacts `data:`, `mailto:`, and `tel:` URIs.
+ * - Reduces `http:`/`https:` and protocol-relative URLs to origin/host + pathname
+ *   with no userinfo (credentials), query string, or fragment.
+ * - Strips query/fragment from relative paths, dropping empty/fragment-only values.
+ * - Drops unknown or unsafe schemes (e.g. `javascript:`).
+ */
+export function sanitizeUrlAttributeValue(rawValue: string): string | null {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^data:/i.test(trimmed)) {
+    return `data:${REDACTED_PLACEHOLDER}`;
+  }
+  if (/^(mailto|tel):/i.test(trimmed)) {
+    const scheme = trimmed.split(':', 1)[0]?.toLowerCase() ?? 'mailto';
+    return `${scheme}:${REDACTED_PLACEHOLDER}`;
+  }
+  if (trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(`https:${trimmed}`);
+      return `//${parsed.host}${parsed.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      // URL.origin excludes embedded username/password credentials.
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+
+  // Relative URL: drop query and fragment components.
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0]?.trim() ?? '';
+  if (!withoutQueryOrHash) {
+    return null;
+  }
+  // Guard against schemeless userinfo-like strings (e.g. "user:pass@host/path").
+  if (withoutQueryOrHash.includes('@')) {
+    return null;
+  }
+  return withoutQueryOrHash;
+}
+
+/**
+ * Filter element attributes against the strict allowlist.
+ * Every attribute not explicitly allowlisted (including form values, placeholders,
+ * value-bearing ARIA attributes like aria-valuenow/aria-valuetext, arbitrary data-*,
+ * title, alt, inline styles, and event handlers) is dropped.
+ */
+function filterAllowedAttributes(cloneEl: Element, isFormControl: boolean): void {
+  for (const attr of Array.from(cloneEl.attributes)) {
+    const lowerName = attr.name.toLowerCase();
+
+    if (BASE_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      if (containsSensitivePattern(attr.value)) {
+        cloneEl.removeAttribute(attr.name);
+      }
+      continue;
+    }
+
+    if (!isFormControl && NON_FORM_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      if (lowerName === 'aria-label') {
+        const sanitizedLabel = sanitizeStaticLabel(attr.value);
+        if (!sanitizedLabel) {
+          cloneEl.removeAttribute(attr.name);
+        } else {
+          cloneEl.setAttribute(attr.name, sanitizedLabel);
+        }
+      } else if (containsSensitivePattern(attr.value)) {
+        cloneEl.removeAttribute(attr.name);
+      }
+      continue;
+    }
+
+    if (!isFormControl && URL_ALLOWED_ATTRIBUTES.has(lowerName)) {
+      const sanitized = sanitizeUrlAttributeValue(attr.value);
+      if (sanitized === null) {
+        cloneEl.removeAttribute(attr.name);
+      } else if (sanitized !== attr.value) {
+        cloneEl.setAttribute(attr.name, sanitized);
+      }
+      continue;
+    }
+
+    cloneEl.removeAttribute(attr.name);
+  }
+}
+
+/**
+ * Returns true when an element is a prose/text block containing only text and
+ * inline formatting tags (no nested blocks or form controls) whose combined
+ * normalized text exceeds the short static label threshold.
+ */
+function isLongInlineProseBlock(
+  element: Element,
+  maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+): boolean {
+  let hasNestedBlockOrControl = false;
+  const walk = (node: Element): void => {
+    for (const child of Array.from(node.children)) {
+      const tag = child.tagName.toUpperCase();
+      if (
+        child.hasAttribute(MASK_ATTRIBUTE) ||
+        STRIPPED_TAGS.has(tag) ||
+        isFormFieldElement(child) ||
+        !INLINE_TEXT_TAGS.has(tag)
+      ) {
+        hasNestedBlockOrControl = true;
+        return;
+      }
+      walk(child);
+      if (hasNestedBlockOrControl) {
+        return;
+      }
+    }
+  };
+  walk(element);
+  if (hasNestedBlockOrControl) {
+    return false;
+  }
+  const normalized = (element.textContent ?? '').replace(/\s+/g, ' ').trim();
+  return normalized.length > maxStaticLength;
+}
+
+function sanitizeCloneNode(
+  cloneEl: Element,
+  liveEl?: Element,
+  maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+): void {
+  const tag = cloneEl.tagName.toUpperCase();
+
+  if (cloneEl.hasAttribute(MASK_ATTRIBUTE)) {
+    redactMaskedNodeInPlace(cloneEl);
+    return;
+  }
+
+  // Detect form controls BEFORE filtering attributes (e.g. contenteditable / role).
+  const isFormControl =
+    isFormFieldElement(cloneEl) || (liveEl ? isFormFieldElement(liveEl) : false);
+  filterAllowedAttributes(cloneEl, isFormControl);
+
+  if (tag === 'INPUT') {
+    return;
+  }
+
+  if (isFormControl) {
+    cloneEl.textContent = REDACTED_PLACEHOLDER;
+    return;
+  }
+
+  // Redact long free-text prose blocks (even when split across inline tags like <strong>/<span>).
+  if (isLongInlineProseBlock(liveEl ?? cloneEl, maxStaticLength)) {
+    cloneEl.textContent = REDACTED_PLACEHOLDER;
+    return;
+  }
+
+  const cloneChildren = Array.from(cloneEl.childNodes);
+  const liveElementChildren = liveEl ? Array.from(liveEl.children) : [];
+  let liveElementIdx = 0;
+
+  for (const child of cloneChildren) {
+    if (child.nodeType === COMMENT_NODE_TYPE) {
+      child.parentNode?.removeChild(child);
+      continue;
+    }
+
+    if (child.nodeType === TEXT_NODE_TYPE) {
+      const raw = child.textContent ?? '';
+      if (raw.trim().length > 0) {
+        child.textContent = sanitizeStaticLabel(raw, maxStaticLength);
+      }
+      continue;
+    }
+
+    if (child.nodeType === ELEMENT_NODE_TYPE) {
+      const childElement = child as Element;
+      const correspondingLive = liveElementChildren[liveElementIdx];
+      liveElementIdx += 1;
+
+      if (STRIPPED_TAGS.has(childElement.tagName.toUpperCase())) {
+        childElement.parentNode?.removeChild(childElement);
+        continue;
+      }
+
+      sanitizeCloneNode(childElement, correspondingLive, maxStaticLength);
+    }
+  }
+}
+
+function truncateText(text: string, maxLength: number): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  if (maxLength <= 1) {
+    return text.slice(0, Math.max(0, maxLength));
+  }
+  return `${text.slice(0, maxLength - 1)}…`;
+}
+
+/**
+ * Create a sanitized detached clone of an element with all form field values,
+ * `[data-spotnote-mask]` subtrees, PII patterns, long free text, and
+ * non-allowlisted attributes removed. Never mutates the live DOM.
+ */
+export function createSanitizedClone(
+  element: Element,
+  maxStaticLength: number = DEFAULT_MAX_STATIC_LABEL_LENGTH,
+): Element {
+  if (isInsideMaskedSubtree(element)) {
+    return buildMaskedShell(element);
+  }
+  if (STRIPPED_TAGS.has(element.tagName.toUpperCase())) {
+    const shell = element.ownerDocument.createElement(element.tagName.toLowerCase());
+    shell.textContent = REDACTED_PLACEHOLDER;
+    return shell;
+  }
+  const clone = element.cloneNode(true) as Element;
+  sanitizeCloneNode(clone, element, maxStaticLength);
+  return clone;
+}
+
+/**
+ * Extract a short, whitespace-normalized static label from an element after
+ * masking form fields, `[data-spotnote-mask]` subtrees, PII patterns, and
+ * long free text.
+ */
+export function extractMaskedElementText(
+  element: Element,
+  maxLength: number = DEFAULT_MAX_ELEMENT_TEXT_LENGTH,
+): string {
+  if (isInsideMaskedSubtree(element) || isFormFieldElement(element)) {
+    return REDACTED_PLACEHOLDER;
+  }
+  const clone = createSanitizedClone(element, Math.min(maxLength, DEFAULT_MAX_STATIC_LABEL_LENGTH));
+  const normalized = redactSensitivePatterns((clone.textContent ?? '').replace(/\s+/g, ' ').trim());
+  return truncateText(normalized, maxLength);
+}
+
+/**
+ * Extract a trimmed outerHTML excerpt after masking all sensitive content,
+ * form field values, PII patterns, long free text, and non-allowlisted
+ * attributes. Masking always runs before truncation.
+ */
+export function extractMaskedHtmlExcerpt(
+  element: Element,
+  maxLength: number = DEFAULT_MAX_HTML_EXCERPT_LENGTH,
+): string {
+  const clone = createSanitizedClone(element);
+  const normalized = clone.outerHTML.replace(/\s+/g, ' ').trim();
+  return truncateText(normalized, maxLength);
+}

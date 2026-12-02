@@ -1,9 +1,9 @@
 # Next.js App Router Example
 
-Minimal reference files showing how a Next.js App Router host app integrates `@fonchaves/spotnote-server` and `@fonchaves/spotnote-widget`:
+Minimal 3-step reference showing how a Next.js App Router host app integrates `@fonchaves/spotnote`:
 
-- `app/api/spotnote/route.ts` — mounts `createSpotnoteHandler`, authenticates the user, enforces the host app's admin setting, and forwards validated batches to `SPOTNOTE_WEBHOOK_URL`.
-- `components/SpotnoteMount.tsx` — lazy-loads `@fonchaves/spotnote-widget` on the client and renders `<spotnote-widget>` only when `enabled` is true.
-- `.env.example` — required server-only and optional public environment variables.
+- `app/layout.tsx` — renders `<Spotnote />`, which checks `GET /api/spotnote/status` and loads nothing visible unless the signed-in user is enabled.
+- `app/api/spotnote/[...path]/route.ts` — mounts `createSpotnote({ project, getUser })` serving `/status`, `/notes`, and `/admin` backed by Spotnote's own SQLite file (`SPOTNOTE_DB_PATH`).
+- `.env.example` — server-only webhook and SQLite path environment variables.
 
-Replace the placeholder `getSessionUser` / `isSpotnoteEnabledForUser` helpers in `app/api/spotnote/route.ts` with your app's own session and admin-settings lookup.
+Replace the placeholder `getSessionUser` helper in `app/api/spotnote/[...path]/route.ts` with your app's own session lookup.

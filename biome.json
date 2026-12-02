@@ -7,14 +7,15 @@
   },
   "files": {
     "includes": [
-      "packages/**",
+      "src/**",
+      "test/**",
+      "scripts/**",
       "examples/**",
       "docs/**",
       "package.json",
       "tsconfig*.json",
       "biome.json",
       "!CHANGELOG.md",
-      "!packages/*/CHANGELOG.md",
       "!.release-please-manifest.json"
     ],
     "ignoreUnknown": true

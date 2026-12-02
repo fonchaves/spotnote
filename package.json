@@ -1,31 +1,80 @@
 {
-  "name": "spotnote",
-  "private": true,
+  "name": "@fonchaves/spotnote",
+  "version": "0.2.1",
+  "description": "Self-contained element notes widget, React component, Next.js/Fetch server handler, SQLite admin UI, and webhook forwarder.",
+  "license": "MIT",
   "type": "module",
-  "description": "Element notes widget and server handler that turns UI notes into GitHub issues via an Orca bot.",
+  "sideEffects": [
+    "./dist/widget.js",
+    "./dist/spotnote-widget.global.js"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./widget": {
+      "types": "./dist/widget.d.ts",
+      "import": "./dist/widget.js"
+    },
+    "./bundle": "./dist/spotnote-widget.global.js",
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "import": "./dist/next.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/fonchaves/spotnote.git"
+    "url": "git+https://github.com/fonchaves/spotnote.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
-  "workspaces": [
-    "packages/*"
-  ],
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "scripts": {
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "typecheck": "npm run --workspaces typecheck",
-    "build": "npm run --workspaces build",
-    "test": "npm run --workspaces test",
-    "check": "npm run lint && npm run typecheck && npm run build && npm test"
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "build": "node scripts/build.mjs",
+    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js && rm -rf .test-dist",
+    "check:pack": "node scripts/check-pack.mjs",
+    "check": "npm run lint && npm run typecheck && npm run build && npm test && npm run check:pack"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "typescript": "^7.0.2"
   }
 }

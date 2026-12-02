@@ -1,0 +1,51 @@
+export {
+  type BoundingBox,
+  type NoteContext,
+  SPOTNOTE_SCHEMA_VERSION,
+  type SpotnoteBatchRequest,
+  type SpotnoteErrorCode,
+  type SpotnoteNote,
+  type SpotnoteStatusResponse,
+  type ViewportInfo,
+} from '../shared/types.js';
+
+import type { SPOTNOTE_SCHEMA_VERSION, SpotnoteErrorCode, SpotnoteNote } from '../shared/types.js';
+
+export type SpotnoteLocale = 'pt-BR' | 'en';
+
+export type SpotnoteWidgetPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+
+export interface SpotnoteLabels {
+  inspectButton: string;
+  inspectActiveButton: string;
+  inspectBanner: string;
+  panelTitle: string;
+  openListAriaLabel: string;
+  emptyState: string;
+  composerTitle: string;
+  composerPlaceholder: string;
+  saveButton: string;
+  cancelButton: string;
+  editButton: string;
+  removeButton: string;
+  locateButton: string;
+  sendButton: string;
+  sendingButton: string;
+  retryButton: string;
+  closeButton: string;
+  errorDefault: string;
+  errorMessages: Partial<Record<SpotnoteErrorCode, string>>;
+}
+
+export type SpotnoteHeadersProvider =
+  | Record<string, string>
+  | (() => Record<string, string> | Promise<Record<string, string>>);
+
+export interface PersistedFailedBatch {
+  schemaVersion: typeof SPOTNOTE_SCHEMA_VERSION;
+  build?: string;
+  notes: SpotnoteNote[];
+  errorCode?: SpotnoteErrorCode;
+  errorMessage?: string;
+  failedAt: string;
+}

@@ -3,6 +3,14 @@ dist/
 .test-dist/
 coverage/
 *.tsbuildinfo
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.tgz
 .DS_Store
 .env
-.env.local
+.env.*
+!.env.example

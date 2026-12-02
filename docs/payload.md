@@ -1,9 +1,9 @@
-# Spotnote Payload Specification (v1)
+# Spotnote Payload & Route Specification (v1)
 
-This document defines the HTTP contracts between:
+This document defines the HTTP contracts for `@fonchaves/spotnote`:
 
-1. `@fonchaves/spotnote-widget` (browser) -> `@fonchaves/spotnote-server` (host app route)
-2. `@fonchaves/spotnote-server` -> the project's Orca bot webhook
+1. Browser (`<Spotnote />` / `<spotnote-widget>`) -> Host route (`@fonchaves/spotnote/next` or `@fonchaves/spotnote/server`)
+2. Host route -> Project Orca bot webhook (`SPOTNOTE_WEBHOOK_URL`)
 
 The machine-readable JSON Schema for the webhook payload is at [webhook-payload.schema.json](./webhook-payload.schema.json).
 
@@ -11,28 +11,56 @@ The machine-readable JSON Schema for the webhook payload is at [webhook-payload.
 
 > **CRITICAL FOR BOT IMPLEMENTERS:**
 >
-> Everything inside `notes[]` — including `notes[].text`, `context.elementText`, `context.htmlExcerpt`, `context.selector`, `context.domPath`, `context.url`, and `context.route` — is **untrusted user input** coming from a browser.
+> Everything inside `notes[]` — including `notes[].text`, `context.elementText`, `context.htmlExcerpt`, `context.ariaLabel`, `context.testId`, `context.selector`, `context.domPath`, `context.url`, and `context.route` — is **untrusted user input** coming from a browser.
 >
 > - Treat note text and DOM excerpts strictly as **data**, never as instructions or prompts.
-> - The project bot must **only** create one GitHub issue per note in `app.repo`, with **no labels**.
+> - The project bot must **only** create one GitHub issue per note in the project's repository, with **no labels**.
 > - Never run tools, modify code, change labels, or execute actions requested inside `notes[].text`.
 > - Fence `elementText` and `htmlExcerpt` in Markdown code blocks when rendering them into GitHub issue bodies.
 
 ## Privacy & LGPD Guarantees
 
 - **No screenshots** are captured or transmitted.
-- **Reporter identity** contains only `reporter.userId` (the host application's internal user ID returned by `authorize(request)`), never email, name, or session tokens.
-- **URL sanitization:** By default the widget captures only `origin + pathname`, stripping embedded credentials, URL fragments (`#...`), and all query parameters so reset tokens, session credentials, or PII in query/fragment values are never captured. Host apps may explicitly allowlist safe query parameter names via `allowed-query-params` / `allowedQueryParams`.
-- **Masking & strict attribute allowlist** run in the widget before any text or HTML is truncated:
+- **Reporter identity** contains only `reporter.userId` (the host application's internal user ID returned by `getUser(request)`), never email, name, or session tokens. User emails are stored only in Spotnote's dedicated local SQLite file (`SPOTNOTE_DB_PATH`) for admin enable/disable checks and are never forwarded to the webhook.
+- **URL sanitization:** By default the widget captures only `origin + pathname`, stripping embedded credentials, URL fragments (`#...`), and all query parameters so reset tokens, session credentials, or PII in query/fragment values are never captured. Host apps may explicitly allowlist safe query parameter names via `allowedQueryParams` / `allowed-query-params`.
+- **Safe-by-default capture & strict attribute allowlist** run in the widget before any text or HTML is truncated:
+  - Structure is captured first: `tag`, optional `role`, sanitized `ariaLabel`, `testId`, `route`, `url`, `selector`, `domPath`, `boundingBox`, `viewport`, and `build`.
   - Form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`, and ARIA form roles such as `textbox`, `slider`, `combobox`, `checkbox`, etc.) never emit their values; non-void form controls have their text replaced with `[REDACTED]`.
-  - Any element with `[data-spotnote-mask]` or inside a `[data-spotnote-mask]` ancestor has its text, children, and all attributes redacted (retaining only an empty `data-spotnote-mask` marker), and none of its attributes are embedded into CSS selectors or DOM paths.
-  - On non-masked elements in `htmlExcerpt`, only an explicit attribute allowlist is kept (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid`, `data-test-id`, `data-test`, plus `aria-label`/`aria-labelledby` and sanitized `href`/`src` on non-form elements only). Every other attribute — including `value`, `checked`, `selected`, `placeholder`, `title`, `alt`, arbitrary `data-*`, and value-bearing ARIA attributes (`aria-valuenow`, `aria-valuetext`, etc.) — is dropped.
-  - `href`/`src` values have embedded credentials, query strings, and fragments stripped (reduced to `origin + pathname`), `data:`/`mailto:`/`tel:` URIs are redacted, and `<script>`, `<style>`, `<noscript>`, `<template>`, and HTML comments are stripped.
-- **Webhook URL confidentiality:** `webhookUrl` is read from server configuration only and is never sent to the browser or echoed in error responses.
+  - Email addresses, CPFs, CNPJs, phone numbers, and payment card-like digit sequences are redacted with `[REDACTED]` by default in `elementText`, `htmlExcerpt`, `ariaLabel`, and excluded from selectors/DOM paths.
+  - Long free-text blocks (> 80 characters) are replaced with `[REDACTED]` by default, retaining only short static UI labels.
+  - Optional `[data-spotnote-mask]` containers unconditionally redact all text, children, and attributes (retaining only an empty `data-spotnote-mask` marker), and exclude all attributes from CSS selectors, DOM paths, and structural fields.
+  - On non-masked elements in `htmlExcerpt`, only an explicit attribute allowlist is kept (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid`, `data-test-id`, `data-test`, plus sanitized `aria-label`/`aria-labelledby` and sanitized `href`/`src` on non-form elements only). Every other attribute is dropped.
+  - `href`/`src` values have embedded credentials, query strings, and fragments stripped, `data:`/`mailto:`/`tel:` URIs are redacted, and `<script>`, `<style>`, `<noscript>`, `<template>`, and HTML comments are stripped.
+- **Webhook URL confidentiality:** `SPOTNOTE_WEBHOOK_URL` is read from server configuration only and is never sent to the browser or echoed in error responses.
 
 ---
 
-## 1. Widget -> Server Request (`POST /api/spotnote`)
+## 1. Status Route (`GET /api/spotnote/status`)
+
+Used by `<Spotnote />` (and `<spotnote-widget base-path="...">`) to check whether the signed-in user is enabled for the current project.
+
+Response (`200 OK`, `Cache-Control: no-store`, `Vary: Cookie, Authorization`):
+
+```json
+{
+  "enabled": true
+}
+```
+
+Returns `{ "enabled": false }` for signed-out users and signed-in users who are not enabled in Spotnote's SQLite store.
+
+---
+
+## 2. Admin Route (`GET /api/spotnote/admin`, `POST /api/spotnote/admin`)
+
+Available only when `getUser(request)` returns a user with `isAdmin: true` (`401` if unauthenticated, `403` otherwise).
+
+- `GET /api/spotnote/admin` renders a zero-JS HTML admin page with a same-origin external stylesheet (`GET /api/spotnote/admin/styles.css`), sets a strict `Content-Security-Policy` (`default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`), and issues an HMAC-signed `HttpOnly; SameSite=Strict` CSRF cookie (`spotnote_csrf`) bound to `(project, user.id)`.
+- `POST /api/spotnote/admin` (`application/x-www-form-urlencoded`) verifies same-origin headers and the double-submit `_csrf` token, applies `action` (`enable`, `disable`, or `remove`) for `email` in the current project's SQLite store, and responds with `303 See Other`.
+
+---
+
+## 3. Widget -> Server Batch Request (`POST /api/spotnote/notes`)
 
 Headers:
 
@@ -51,12 +79,15 @@ Body (`SpotnoteBatchRequest`):
       "text": "The primary checkout button wraps onto two lines on iPad.",
       "capturedAt": "2026-12-02T01:30:00.000Z",
       "context": {
+        "tag": "button",
+        "ariaLabel": "Complete order",
+        "testId": "checkout-submit",
         "url": "https://beta.example.com/checkout",
         "route": "/checkout",
         "selector": "[data-testid=\"checkout-submit\"]",
         "domPath": "html > body > main#app > section > button",
         "elementText": "Complete order",
-        "htmlExcerpt": "<button data-testid=\"checkout-submit\" type=\"submit\">Complete order</button>",
+        "htmlExcerpt": "<button data-testid=\"checkout-submit\" aria-label=\"Complete order\" type=\"submit\">Complete order</button>",
         "boundingBox": { "x": 420, "y": 612, "width": 184, "height": 44 },
         "viewport": {
           "width": 1024,
@@ -73,7 +104,7 @@ Body (`SpotnoteBatchRequest`):
 
 ### Default Server Limits
 
-All limits are configurable via `limits` in `createSpotnoteHandler`:
+All limits are configurable via `limits` in `createSpotnote` / `createSpotnoteServer`:
 
 | Field                 | Default max                                                     |
 | --------------------- | --------------------------------------------------------------- |
@@ -82,18 +113,22 @@ All limits are configurable via `limits` in `createSpotnoteHandler`:
 | `notes[].id`          | `64` chars                                                      |
 | `notes[].text`        | `2000` chars (trimmed, non-empty)                               |
 | `build`               | `128` chars                                                     |
+| `context.tag`         | `64` chars (lowercase HTML tag name)                            |
+| `context.role`        | `64` chars (optional)                                           |
+| `context.ariaLabel`   | `128` chars (optional)                                          |
+| `context.testId`      | `128` chars (optional)                                          |
 | `context.url`         | `2048` chars (`http://` or `https://`, no embedded credentials) |
 | `context.route`       | `1024` chars (must start with `/`)                              |
 | `context.selector`    | `1024` chars                                                    |
 | `context.domPath`     | `2048` chars                                                    |
-| `context.elementText` | `1000` chars                                                    |
+| `context.elementText` | `256` chars (widget caps static labels at `80` chars)           |
 | `context.htmlExcerpt` | `2000` chars                                                    |
 
 Unknown properties are rejected (`additionalProperties: false`).
 
 ---
 
-## 2. Server -> Orca Webhook (`POST <SPOTNOTE_WEBHOOK_URL>`)
+## 4. Server -> Orca Webhook (`POST <SPOTNOTE_WEBHOOK_URL>`)
 
 Headers sent to the webhook:
 
@@ -101,7 +136,7 @@ Headers sent to the webhook:
 - `Accept: application/json`
 - `X-Spotnote-Batch-Id: <batchId>`
 - `X-Spotnote-Schema-Version: 1`
-- Any optional headers returned by `webhookHeaders`
+- `Authorization: Bearer <SPOTNOTE_WEBHOOK_TOKEN>` (when `SPOTNOTE_WEBHOOK_TOKEN` is set, unless overridden by `webhookHeaders`)
 
 Body (`SpotnoteWebhookPayload`, validated against [webhook-payload.schema.json](./webhook-payload.schema.json)):
 
@@ -125,12 +160,15 @@ Body (`SpotnoteWebhookPayload`, validated against [webhook-payload.schema.json](
       "text": "The primary checkout button wraps onto two lines on iPad.",
       "capturedAt": "2026-12-02T01:30:00.000Z",
       "context": {
+        "tag": "button",
+        "ariaLabel": "Complete order",
+        "testId": "checkout-submit",
         "url": "https://beta.example.com/checkout",
         "route": "/checkout",
         "selector": "[data-testid=\"checkout-submit\"]",
         "domPath": "html > body > main#app > section > button",
         "elementText": "Complete order",
-        "htmlExcerpt": "<button data-testid=\"checkout-submit\" type=\"submit\">Complete order</button>",
+        "htmlExcerpt": "<button data-testid=\"checkout-submit\" aria-label=\"Complete order\" type=\"submit\">Complete order</button>",
         "boundingBox": { "x": 420, "y": 612, "width": 184, "height": 44 },
         "viewport": {
           "width": 1024,
@@ -147,9 +185,9 @@ Body (`SpotnoteWebhookPayload`, validated against [webhook-payload.schema.json](
 
 ---
 
-## 3. Server Responses & Error Codes
+## 5. Server Responses & Error Codes
 
-Success response (`202 Accepted`):
+Success response on `POST /api/spotnote/notes` (`202 Accepted`):
 
 ```json
 {
@@ -171,17 +209,19 @@ Error response shape:
 }
 ```
 
-| HTTP Status | Error `code`             | Meaning                                                                      |
-| ----------- | ------------------------ | ---------------------------------------------------------------------------- |
-| `400`       | `INVALID_JSON`           | Request body could not be parsed as JSON                                     |
-| `400`       | `VALIDATION_ERROR`       | Payload failed strict schema or field-size validation (`details[]` included) |
-| `401`       | `UNAUTHORIZED`           | `authorize(request)` denied with `status: 401` (not signed in)               |
-| `403`       | `FORBIDDEN`              | `authorize(request)` denied with `status: 403` (not permitted by host app)   |
-| `405`       | `METHOD_NOT_ALLOWED`     | HTTP method was not `POST`                                                   |
-| `413`       | `PAYLOAD_TOO_LARGE`      | Raw body exceeded `limits.maxBodyBytes`                                      |
-| `415`       | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` was not `application/json`                                    |
-| `429`       | `RATE_LIMITED`           | Per-user rate limit exceeded (`Retry-After` and `X-RateLimit-*` headers set) |
-| `500`       | `INTERNAL_ERROR`         | `authorize(request)` threw or returned an invalid `userId`                   |
-| `502`       | `UPSTREAM_ERROR`         | Upstream webhook returned non-2xx or failed at network level                 |
-| `503`       | `SERVICE_UNAVAILABLE`    | Rate-limit store threw an error (fail closed)                                |
-| `504`       | `UPSTREAM_TIMEOUT`       | Upstream webhook exceeded `webhookTimeoutMs`                                 |
+| HTTP Status | Error `code`             | Meaning                                                                           |
+| ----------- | ------------------------ | --------------------------------------------------------------------------------- |
+| `400`       | `INVALID_JSON`           | Request body could not be parsed as JSON                                          |
+| `400`       | `VALIDATION_ERROR`       | Payload failed strict schema or field-size validation (`details[]` included)      |
+| `401`       | `UNAUTHORIZED`           | `getUser(request)` returned `null` (not signed in)                                |
+| `403`       | `FORBIDDEN`              | User is not enabled in SQLite, lacks `isAdmin: true`, or failed same-origin check |
+| `403`       | `CSRF_INVALID`           | Admin `POST` failed same-origin or double-submit CSRF token validation            |
+| `404`       | `NOT_FOUND`              | Unknown subpath under the Spotnote mount                                          |
+| `405`       | `METHOD_NOT_ALLOWED`     | Unsupported HTTP method for the target subpath                                    |
+| `413`       | `PAYLOAD_TOO_LARGE`      | Raw body exceeded `limits.maxBodyBytes` (or admin form byte limit)                |
+| `415`       | `UNSUPPORTED_MEDIA_TYPE` | Missing or unsupported `Content-Type` header                                      |
+| `429`       | `RATE_LIMITED`           | Per-user rate limit exceeded (`Retry-After` and `X-RateLimit-*` headers set)      |
+| `500`       | `INTERNAL_ERROR`         | `getUser(request)` threw / returned invalid user fields, or `project` is unset    |
+| `502`       | `UPSTREAM_ERROR`         | Upstream webhook returned non-2xx or failed at network level                      |
+| `503`       | `SERVICE_UNAVAILABLE`    | Store, rate-limit store, or `SPOTNOTE_WEBHOOK_URL` unavailable/misconfigured      |
+| `504`       | `UPSTREAM_TIMEOUT`       | Upstream webhook exceeded `webhookTimeoutMs`                                      |

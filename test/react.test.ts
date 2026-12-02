@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { Window as HappyWindow } from 'happy-dom';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { Spotnote } from '../src/react.js';
+
+type GlobalDomSnapshot = {
+  window: unknown;
+  document: unknown;
+  HTMLElement: unknown;
+  Node: unknown;
+  Element: unknown;
+  CustomEvent: unknown;
+  customElements: unknown;
+  localStorage: unknown;
+  navigator: unknown;
+  IS_REACT_ACT_ENVIRONMENT: unknown;
+};
+
+function installDomEnv() {
+  const win = new HappyWindow({
+    url: 'https://beta.example.com/dashboard',
+    width: 1280,
+    height: 800,
+  });
+  const prev: GlobalDomSnapshot = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Node: globalThis.Node,
+    Element: globalThis.Element,
+    CustomEvent: globalThis.CustomEvent,
+    customElements: globalThis.customElements,
+    localStorage: globalThis.localStorage,
+    navigator: globalThis.navigator,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+  };
+
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    HTMLElement: win.HTMLElement,
+    Node: win.Node,
+    Element: win.Element,
+    CustomEvent: win.CustomEvent,
+    customElements: win.customElements,
+    localStorage: win.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+
+  return {
+    win,
+    restore() {
+      Object.assign(globalThis, {
+        window: prev.window,
+        document: prev.document,
+        HTMLElement: prev.HTMLElement,
+        Node: prev.Node,
+        Element: prev.Element,
+        CustomEvent: prev.CustomEvent,
+        customElements: prev.customElements,
+        localStorage: prev.localStorage,
+        IS_REACT_ACT_ENVIRONMENT: prev.IS_REACT_ACT_ENVIRONMENT,
+      });
+      void win.happyDOM.close();
+    },
+  };
+}
+
+describe('<Spotnote /> React component', () => {
+  let domEnv: ReturnType<typeof installDomEnv>;
+  let root: Root | null = null;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    domEnv = installDomEnv();
+    const rawDiv = domEnv.win.document.createElement('div');
+    domEnv.win.document.body.appendChild(rawDiv);
+    container = rawDiv as unknown as HTMLDivElement;
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    domEnv.restore();
+  });
+
+  it('renders nothing visible when /status returns { enabled: false } or fails', async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify({ enabled: false }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Spotnote, { fetchImpl: mockFetch }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.deepEqual(requestedUrls, ['/api/spotnote/status']);
+    assert.equal(container.innerHTML, '');
+  });
+
+  it('mounts <spotnote-widget> pointing to <basePath>/notes when /status returns { enabled: true }', async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify({ enabled: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(Spotnote, {
+          basePath: '/internal/spotnote/',
+          build: 'sha-abc',
+          locale: 'en',
+          position: 'top-left',
+          allowedQueryParams: ['tab'],
+          fetchImpl: mockFetch,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    assert.deepEqual(requestedUrls, ['/internal/spotnote/status']);
+    const widget = container.querySelector('spotnote-widget');
+    assert.ok(widget, 'Expected <spotnote-widget> to be mounted');
+    assert.equal(widget.getAttribute('endpoint'), '/internal/spotnote/notes');
+    assert.equal(widget.getAttribute('build'), 'sha-abc');
+    assert.equal(widget.getAttribute('locale'), 'en');
+    assert.equal(widget.getAttribute('position'), 'top-left');
+    assert.equal(widget.getAttribute('allowed-query-params'), 'tab');
+  });
+
+  it('skips status check and renders nothing when disabled is true', async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ enabled: true }), { status: 200 });
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Spotnote, { disabled: true, fetchImpl: mockFetch }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.equal(calls, 0);
+    assert.equal(container.innerHTML, '');
+  });
+});

@@ -1,0 +1,796 @@
+import { randomUUID } from 'node:crypto';
+import { handleAdminAction, renderAdminPage, renderAdminStylesheetResponse } from './admin.js';
+import {
+  CSRF_COOKIE_NAME,
+  CSRF_FORM_FIELD,
+  parseCookie,
+  verifyCsrfToken,
+  verifySameOrigin,
+} from './csrf.js';
+import { MemoryRateLimitStore } from './rate-limit.js';
+import { normalizeEmail, SpotnoteStore } from './store.js';
+import {
+  type NextRouteContext,
+  type RateLimitResult,
+  SPOTNOTE_SCHEMA_VERSION,
+  type SpotnoteErrorBody,
+  type SpotnoteErrorCode,
+  type SpotnoteServer,
+  type SpotnoteServerOptions,
+  type SpotnoteStatusResponse,
+  type SpotnoteSuccessBody,
+  type SpotnoteUser,
+  type SpotnoteWebhookPayload,
+  UNTRUSTED_DATA_NOTICE,
+  type ValidationIssue,
+} from './types.js';
+import { resolveValidationLimits, validateBatchPayload } from './validation.js';
+
+const DEFAULT_RATE_LIMIT = 10;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_WEBHOOK_TIMEOUT_MS = 10_000;
+const MAX_USER_ID_LENGTH = 256;
+const MAX_ADMIN_BODY_BYTES = 8 * 1024;
+
+const BASE_JSON_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+} as const;
+
+function jsonResponse(
+  status: number,
+  body: SpotnoteErrorBody | SpotnoteSuccessBody | SpotnoteStatusResponse,
+  extraHeaders?: Record<string, string>,
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...BASE_JSON_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function errorResponse(
+  status: number,
+  code: SpotnoteErrorCode,
+  message: string,
+  options?: {
+    retryAfterSeconds?: number;
+    details?: ValidationIssue[];
+    headers?: Record<string, string>;
+  },
+): Response {
+  const error: SpotnoteErrorBody['error'] = { code, message };
+  if (options?.retryAfterSeconds !== undefined) {
+    error.retryAfterSeconds = options.retryAfterSeconds;
+  }
+  if (options?.details !== undefined) {
+    error.details = options.details;
+  }
+  return jsonResponse(status, { error }, options?.headers);
+}
+
+function rateLimitHeaders(result: RateLimitResult): Record<string, string> {
+  const headers: Record<string, string> = {
+    'x-ratelimit-limit': String(result.limit),
+    'x-ratelimit-remaining': String(Math.max(0, result.remaining)),
+    'x-ratelimit-reset': String(Math.ceil(result.resetAt / 1_000)),
+  };
+  if (result.retryAfterSeconds !== undefined) {
+    headers['retry-after'] = String(result.retryAfterSeconds);
+  }
+  return headers;
+}
+
+function isMediaType(contentType: string | null, expected: string): boolean {
+  if (!contentType) {
+    return false;
+  }
+  const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase();
+  return mediaType === expected;
+}
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Request body exceeded maximum allowed byte size.');
+  }
+}
+
+async function readTextWithByteLimit(request: Request, maxBytes: number): Promise<string> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const parsedLength = Number(contentLengthHeader.trim());
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      throw new PayloadTooLargeError();
+    }
+  }
+
+  if (!request.body) {
+    const text = await request.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new PayloadTooLargeError();
+    }
+    return text;
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value) {
+        continue;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PayloadTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder('utf-8', { fatal: false }).decode(combined);
+}
+
+function validateWebhookUrl(webhookUrl: string): string {
+  const trimmed = webhookUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Spotnote webhookUrl must be a valid URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Spotnote webhookUrl must use http or https protocol.');
+  }
+  return parsed.toString();
+}
+
+function isAbortOrTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
+
+function normalizeBasePath(basePath?: string): string {
+  const trimmed = basePath?.trim();
+  if (!trimmed || trimmed === '/') {
+    return '/api/spotnote';
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+function resolveSubpathSegments(
+  request: Request,
+  basePath: string,
+  subpathOverride?: string[],
+): string[] {
+  if (subpathOverride !== undefined) {
+    return subpathOverride.map((segment) => segment.trim()).filter(Boolean);
+  }
+
+  let pathname: string;
+  try {
+    pathname = new URL(request.url).pathname;
+  } catch {
+    return [];
+  }
+
+  const cleanPathname = pathname.replace(/\/+$/, '');
+  const cleanBase = basePath.replace(/\/+$/, '');
+
+  let relative = cleanPathname;
+  if (cleanBase && (cleanPathname === cleanBase || cleanPathname.startsWith(`${cleanBase}/`))) {
+    relative = cleanPathname.slice(cleanBase.length);
+  }
+
+  return relative
+    .replace(/^\/+/, '')
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+}
+
+function resolveAdminPath(request: Request, basePath: string): string {
+  try {
+    const pathname = new URL(request.url).pathname.replace(/\/+$/, '');
+    if (pathname.startsWith('/') && !pathname.startsWith('//') && /\/admin$/i.test(pathname)) {
+      return `${pathname.slice(0, -6)}/admin`;
+    }
+  } catch {
+    // Fall back to basePath.
+  }
+  return `${basePath}/admin`;
+}
+
+type AuthenticatedUserResult =
+  | { status: 'authenticated'; user: SpotnoteUser }
+  | { status: 'unauthenticated' }
+  | { status: 'invalid'; error: Error };
+
+async function resolveAuthenticatedUser(
+  request: Request,
+  options: SpotnoteServerOptions,
+): Promise<AuthenticatedUserResult> {
+  let rawUser: SpotnoteUser | null;
+  try {
+    rawUser = await options.getUser(request);
+  } catch (error) {
+    return {
+      status: 'invalid',
+      error: error instanceof Error ? error : new Error('getUser() threw an error.'),
+    };
+  }
+
+  if (rawUser === null || rawUser === undefined) {
+    return { status: 'unauthenticated' };
+  }
+
+  const id = typeof rawUser.id === 'string' ? rawUser.id.trim() : '';
+  const email = typeof rawUser.email === 'string' ? normalizeEmail(rawUser.email) : null;
+
+  if (!id || id.length > MAX_USER_ID_LENGTH) {
+    return { status: 'invalid', error: new Error('getUser() returned an invalid user id.') };
+  }
+  if (!email) {
+    return { status: 'invalid', error: new Error('getUser() returned an invalid user email.') };
+  }
+
+  return {
+    status: 'authenticated',
+    user: {
+      id,
+      email,
+      isAdmin: rawUser.isAdmin === true,
+    },
+  };
+}
+
+/**
+ * Create a self-contained Spotnote Fetch server with `/status`, `/notes`, and `/admin`
+ * routes backed by a dedicated `node:sqlite` store.
+ */
+export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteServer {
+  if (typeof options.getUser !== 'function') {
+    throw new Error('Spotnote getUser must be a function.');
+  }
+
+  if (options.project !== undefined && !options.project.trim()) {
+    throw new Error('Spotnote project must be a non-empty string.');
+  }
+
+  // Validate explicit webhookUrl eagerly; env-based SPOTNOTE_WEBHOOK_URL is resolved lazily
+  // so builds (e.g. `next build`) succeed before runtime env vars are injected.
+  const explicitWebhookUrl =
+    options.webhookUrl !== undefined ? validateWebhookUrl(options.webhookUrl) : undefined;
+
+  const limits = resolveValidationLimits(options.limits);
+  const rateLimitCount = options.rateLimit?.limit ?? DEFAULT_RATE_LIMIT;
+  const rateLimitWindowMs = options.rateLimit?.windowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
+
+  if (!Number.isInteger(rateLimitCount) || rateLimitCount <= 0) {
+    throw new Error('Spotnote rateLimit.limit must be a positive integer.');
+  }
+  if (!Number.isInteger(rateLimitWindowMs) || rateLimitWindowMs <= 0) {
+    throw new Error('Spotnote rateLimit.windowMs must be a positive integer.');
+  }
+
+  const webhookTimeoutMs = options.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS;
+  if (!Number.isInteger(webhookTimeoutMs) || webhookTimeoutMs <= 0) {
+    throw new Error('Spotnote webhookTimeoutMs must be a positive integer.');
+  }
+
+  const basePath = normalizeBasePath(options.basePath);
+  const rateLimitStore = options.rateLimit?.store ?? new MemoryRateLimitStore();
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const now = options.now ?? (() => Date.now());
+  const generateBatchId = options.generateBatchId ?? (() => randomUUID());
+
+  let storeInstance: SpotnoteStore | null = null;
+
+  function getStore(): SpotnoteStore {
+    if (!storeInstance) {
+      const dbPath = options.dbPath ?? process.env.SPOTNOTE_DB_PATH;
+      storeInstance = new SpotnoteStore({
+        dbPath,
+        onWarn: options.onWarn,
+        now,
+      });
+    }
+    return storeInstance;
+  }
+
+  function resolveProjectName(): string | null {
+    const project = (options.project ?? process.env.SPOTNOTE_PROJECT ?? '').trim();
+    return project || null;
+  }
+
+  function resolveRepoName(): string | undefined {
+    const repo = (options.repo ?? process.env.SPOTNOTE_APP_REPO ?? '').trim();
+    return repo || undefined;
+  }
+
+  function resolveDefaultBuild(): string | undefined {
+    const build = (
+      options.build ??
+      process.env.SPOTNOTE_APP_BUILD ??
+      process.env.NEXT_PUBLIC_APP_BUILD ??
+      ''
+    ).trim();
+    return build || undefined;
+  }
+
+  function resolveRuntimeWebhookUrl(): string | null {
+    if (explicitWebhookUrl) {
+      return explicitWebhookUrl;
+    }
+    const envUrl = process.env.SPOTNOTE_WEBHOOK_URL?.trim();
+    if (!envUrl) {
+      return null;
+    }
+    return validateWebhookUrl(envUrl);
+  }
+
+  async function resolveWebhookHeaders(): Promise<Record<string, string>> {
+    if (options.webhookHeaders !== undefined) {
+      return typeof options.webhookHeaders === 'function'
+        ? await options.webhookHeaders()
+        : options.webhookHeaders;
+    }
+    const envToken = process.env.SPOTNOTE_WEBHOOK_TOKEN?.trim();
+    return envToken ? { Authorization: `Bearer ${envToken}` } : {};
+  }
+
+  async function handleStatus(request: Request, project: string): Promise<Response> {
+    if (request.method.toUpperCase() !== 'GET') {
+      return errorResponse(405, 'METHOD_NOT_ALLOWED', 'Only GET requests are supported.', {
+        headers: { allow: 'GET' },
+      });
+    }
+
+    const auth = await resolveAuthenticatedUser(request, options);
+    if (auth.status === 'invalid') {
+      options.onError?.(auth.error, { stage: 'auth' });
+      return errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.');
+    }
+    if (auth.status === 'unauthenticated') {
+      return jsonResponse(200, { enabled: false }, { vary: 'Cookie, Authorization' });
+    }
+
+    let enabled: boolean;
+    try {
+      enabled = getStore().isUserEnabled(project, auth.user.email);
+    } catch (error) {
+      options.onError?.(error, { stage: 'store' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
+    }
+
+    return jsonResponse(200, { enabled }, { vary: 'Cookie, Authorization' });
+  }
+
+  async function handleNotes(request: Request, project: string): Promise<Response> {
+    if (request.method.toUpperCase() !== 'POST') {
+      return errorResponse(405, 'METHOD_NOT_ALLOWED', 'Only POST requests are supported.', {
+        headers: { allow: 'POST' },
+      });
+    }
+
+    if (!verifySameOrigin(request, { requireOriginOrReferer: false })) {
+      return errorResponse(403, 'FORBIDDEN', 'Cross-origin note submissions are not allowed.');
+    }
+
+    const auth = await resolveAuthenticatedUser(request, options);
+    if (auth.status === 'invalid') {
+      options.onError?.(auth.error, { stage: 'auth' });
+      return errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.');
+    }
+    if (auth.status === 'unauthenticated') {
+      return errorResponse(401, 'UNAUTHORIZED', 'Authentication is required to submit notes.');
+    }
+
+    let enabled: boolean;
+    try {
+      enabled = getStore().isUserEnabled(project, auth.user.email);
+    } catch (error) {
+      options.onError?.(error, { stage: 'store' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
+    }
+
+    if (!enabled) {
+      return errorResponse(403, 'FORBIDDEN', 'You do not have permission to submit notes.');
+    }
+
+    let rateLimitResult: RateLimitResult;
+    try {
+      rateLimitResult = await rateLimitStore.consume(`${project}:${auth.user.id}`, {
+        limit: rateLimitCount,
+        windowMs: rateLimitWindowMs,
+        now: now(),
+      });
+    } catch (error) {
+      options.onError?.(error, { stage: 'rate_limit' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Rate limiting is temporarily unavailable.');
+    }
+
+    const rlHeaders = rateLimitHeaders(rateLimitResult);
+
+    if (!rateLimitResult.allowed) {
+      const retryAfterSeconds =
+        rateLimitResult.retryAfterSeconds ??
+        Math.max(1, Math.ceil((rateLimitResult.resetAt - now()) / 1_000));
+      return errorResponse(
+        429,
+        'RATE_LIMITED',
+        'Too many note submissions. Please wait before trying again.',
+        {
+          retryAfterSeconds,
+          headers: {
+            ...rlHeaders,
+            'retry-after': String(retryAfterSeconds),
+          },
+        },
+      );
+    }
+
+    if (!isMediaType(request.headers.get('content-type'), 'application/json')) {
+      return errorResponse(
+        415,
+        'UNSUPPORTED_MEDIA_TYPE',
+        'Content-Type must be application/json.',
+        { headers: rlHeaders },
+      );
+    }
+
+    let rawBody: string;
+    try {
+      rawBody = await readTextWithByteLimit(request, limits.maxBodyBytes);
+    } catch (error) {
+      if (error instanceof PayloadTooLargeError) {
+        return errorResponse(
+          413,
+          'PAYLOAD_TOO_LARGE',
+          `Request body exceeds the ${limits.maxBodyBytes}-byte limit.`,
+          { headers: rlHeaders },
+        );
+      }
+      options.onError?.(error, { stage: 'internal' });
+      return errorResponse(400, 'INVALID_JSON', 'Could not read request body.', {
+        headers: rlHeaders,
+      });
+    }
+
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return errorResponse(400, 'INVALID_JSON', 'Request body must be valid JSON.', {
+        headers: rlHeaders,
+      });
+    }
+
+    const validation = validateBatchPayload(parsedBody, limits);
+    if (!validation.ok) {
+      return errorResponse(400, 'VALIDATION_ERROR', 'Note batch payload failed validation.', {
+        details: validation.issues,
+        headers: rlHeaders,
+      });
+    }
+
+    let webhookUrl: string | null;
+    try {
+      webhookUrl = resolveRuntimeWebhookUrl();
+    } catch (error) {
+      options.onError?.(error, { stage: 'config' });
+      return errorResponse(
+        503,
+        'SERVICE_UNAVAILABLE',
+        'Spotnote webhook is not configured correctly.',
+        { headers: rlHeaders },
+      );
+    }
+
+    if (!webhookUrl) {
+      options.onError?.(new Error('SPOTNOTE_WEBHOOK_URL is not configured.'), { stage: 'config' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote webhook is not configured.', {
+        headers: rlHeaders,
+      });
+    }
+
+    const batchId = generateBatchId();
+    const submittedAt = new Date(now()).toISOString();
+    const effectiveBuild = validation.data.build ?? resolveDefaultBuild();
+    const repo = resolveRepoName();
+
+    const appPayload: SpotnoteWebhookPayload['app'] = { name: project };
+    if (repo) {
+      appPayload.repo = repo;
+    }
+    if (effectiveBuild) {
+      appPayload.build = effectiveBuild;
+    }
+
+    const webhookPayload: SpotnoteWebhookPayload = {
+      schemaVersion: SPOTNOTE_SCHEMA_VERSION,
+      batchId,
+      submittedAt,
+      untrustedDataNotice: UNTRUSTED_DATA_NOTICE,
+      app: appPayload,
+      reporter: {
+        userId: auth.user.id,
+      },
+      notes: validation.data.notes,
+    };
+
+    try {
+      const extraWebhookHeaders = await resolveWebhookHeaders();
+      const headers = new Headers(extraWebhookHeaders);
+      headers.set('content-type', 'application/json; charset=utf-8');
+      headers.set('accept', 'application/json');
+      headers.set('x-spotnote-batch-id', batchId);
+      headers.set('x-spotnote-schema-version', String(SPOTNOTE_SCHEMA_VERSION));
+
+      const upstreamResponse = await fetchImpl(webhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(webhookPayload),
+        signal: AbortSignal.timeout(webhookTimeoutMs),
+      });
+
+      if (!upstreamResponse.ok) {
+        options.onError?.(
+          new Error(`Spotnote webhook responded with HTTP ${upstreamResponse.status}.`),
+          { stage: 'webhook' },
+        );
+        return errorResponse(
+          502,
+          'UPSTREAM_ERROR',
+          'Could not deliver notes to the upstream webhook. Please try again.',
+          { headers: rlHeaders },
+        );
+      }
+
+      return jsonResponse(
+        202,
+        {
+          ok: true,
+          batchId,
+          noteCount: validation.data.notes.length,
+        },
+        rlHeaders,
+      );
+    } catch (error) {
+      options.onError?.(error, { stage: 'webhook' });
+      if (isAbortOrTimeoutError(error)) {
+        return errorResponse(
+          504,
+          'UPSTREAM_TIMEOUT',
+          'Timed out waiting for the upstream webhook. Please try again.',
+          { headers: rlHeaders },
+        );
+      }
+      return errorResponse(
+        502,
+        'UPSTREAM_ERROR',
+        'Could not deliver notes to the upstream webhook. Please try again.',
+        { headers: rlHeaders },
+      );
+    }
+  }
+
+  async function requireAdminUser(
+    request: Request,
+  ): Promise<{ ok: true; user: SpotnoteUser } | { ok: false; response: Response }> {
+    const auth = await resolveAuthenticatedUser(request, options);
+    if (auth.status === 'invalid') {
+      options.onError?.(auth.error, { stage: 'auth' });
+      return {
+        ok: false,
+        response: errorResponse(500, 'INTERNAL_ERROR', 'Authentication check failed.'),
+      };
+    }
+    if (auth.status === 'unauthenticated') {
+      return {
+        ok: false,
+        response: errorResponse(401, 'UNAUTHORIZED', 'Authentication is required.'),
+      };
+    }
+    if (auth.user.isAdmin !== true) {
+      return {
+        ok: false,
+        response: errorResponse(403, 'FORBIDDEN', 'Admin access is required.'),
+      };
+    }
+    return { ok: true, user: auth.user };
+  }
+
+  async function handleAdmin(
+    request: Request,
+    project: string,
+    segments: string[],
+  ): Promise<Response> {
+    const method = request.method.toUpperCase();
+
+    if (segments.length === 2 && segments[1] === 'styles.css') {
+      if (method !== 'GET') {
+        return errorResponse(405, 'METHOD_NOT_ALLOWED', 'Only GET requests are supported.', {
+          headers: { allow: 'GET' },
+        });
+      }
+      const adminAuth = await requireAdminUser(request);
+      if (!adminAuth.ok) {
+        return adminAuth.response;
+      }
+      return renderAdminStylesheetResponse();
+    }
+
+    if (segments.length !== 1) {
+      return errorResponse(404, 'NOT_FOUND', 'Spotnote route not found.');
+    }
+
+    if (method !== 'GET' && method !== 'POST') {
+      return errorResponse(405, 'METHOD_NOT_ALLOWED', 'Only GET and POST requests are supported.', {
+        headers: { allow: 'GET, POST' },
+      });
+    }
+
+    const adminAuth = await requireAdminUser(request);
+    if (!adminAuth.ok) {
+      return adminAuth.response;
+    }
+
+    let store: SpotnoteStore;
+    try {
+      store = getStore();
+    } catch (error) {
+      options.onError?.(error, { stage: 'store' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Spotnote store is unavailable.');
+    }
+
+    const adminPath = resolveAdminPath(request, basePath);
+    const currentNow = now();
+
+    if (method === 'GET') {
+      let noticeKey: string | null = null;
+      try {
+        noticeKey = new URL(request.url).searchParams.get('notice');
+      } catch {
+        noticeKey = null;
+      }
+      return renderAdminPage({
+        request,
+        project,
+        user: adminAuth.user,
+        store,
+        adminPath,
+        nowMs: currentNow,
+        noticeKey,
+      });
+    }
+
+    // POST /admin: strict same-origin + signed double-submit CSRF protection
+    if (!verifySameOrigin(request, { requireOriginOrReferer: true })) {
+      options.onError?.(new Error('Admin POST failed same-origin check.'), { stage: 'csrf' });
+      return errorResponse(403, 'CSRF_INVALID', 'Cross-origin admin requests are not allowed.');
+    }
+
+    if (!isMediaType(request.headers.get('content-type'), 'application/x-www-form-urlencoded')) {
+      return errorResponse(
+        415,
+        'UNSUPPORTED_MEDIA_TYPE',
+        'Content-Type must be application/x-www-form-urlencoded.',
+      );
+    }
+
+    let rawBody: string;
+    try {
+      rawBody = await readTextWithByteLimit(request, MAX_ADMIN_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof PayloadTooLargeError) {
+        return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'Admin form payload is too large.');
+      }
+      options.onError?.(error, { stage: 'internal' });
+      return errorResponse(400, 'VALIDATION_ERROR', 'Could not read admin form body.');
+    }
+
+    const formData = new URLSearchParams(rawBody);
+    const cookieToken = parseCookie(request.headers.get('cookie'), CSRF_COOKIE_NAME);
+    const formToken = formData.get(CSRF_FORM_FIELD);
+
+    if (
+      !verifyCsrfToken(
+        store.getCsrfSecret(),
+        project,
+        adminAuth.user.id,
+        cookieToken,
+        formToken,
+        currentNow,
+      )
+    ) {
+      options.onError?.(new Error('Admin POST failed CSRF token verification.'), { stage: 'csrf' });
+      return errorResponse(403, 'CSRF_INVALID', 'Invalid or expired CSRF token.');
+    }
+
+    try {
+      return handleAdminAction({
+        formData,
+        project,
+        user: adminAuth.user,
+        store,
+        adminPath,
+        nowMs: currentNow,
+      });
+    } catch (error) {
+      options.onError?.(error, { stage: 'store' });
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Could not update Spotnote store.');
+    }
+  }
+
+  async function handler(request: Request, subpathOverride?: string[]): Promise<Response> {
+    const project = resolveProjectName();
+    if (!project) {
+      options.onError?.(new Error('Spotnote project name is not configured.'), { stage: 'config' });
+      return errorResponse(500, 'INTERNAL_ERROR', 'Spotnote project is not configured.');
+    }
+
+    const segments = resolveSubpathSegments(request, basePath, subpathOverride);
+    const first = segments[0]?.toLowerCase();
+
+    if (first === 'status' && segments.length === 1) {
+      return handleStatus(request, project);
+    }
+    if (first === 'notes' && segments.length === 1) {
+      return handleNotes(request, project);
+    }
+    if (first === 'admin') {
+      return handleAdmin(request, project, segments);
+    }
+
+    return errorResponse(404, 'NOT_FOUND', 'Spotnote route not found.');
+  }
+
+  async function nextMethodHandler(
+    request: Request,
+    context?: NextRouteContext,
+  ): Promise<Response> {
+    let subpathOverride: string[] | undefined;
+    if (context?.params !== undefined) {
+      const resolvedParams = await context.params;
+      if (Array.isArray(resolvedParams?.path)) {
+        subpathOverride = resolvedParams.path;
+      }
+    }
+    return handler(request, subpathOverride);
+  }
+
+  function close(): void {
+    if (storeInstance) {
+      storeInstance.close();
+      storeInstance = null;
+    }
+  }
+
+  return {
+    handler,
+    GET: nextMethodHandler,
+    POST: nextMethodHandler,
+    close,
+  };
+}

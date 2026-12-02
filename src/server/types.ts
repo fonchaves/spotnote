@@ -1,0 +1,166 @@
+export {
+  type BoundingBox,
+  type NoteContext,
+  SPOTNOTE_SCHEMA_VERSION,
+  type SpotnoteBatchRequest,
+  type SpotnoteErrorCode,
+  type SpotnoteNote,
+  type SpotnoteStatusResponse,
+  UNTRUSTED_DATA_NOTICE,
+  type ViewportInfo,
+} from '../shared/types.js';
+
+import type {
+  SPOTNOTE_SCHEMA_VERSION,
+  SpotnoteErrorCode,
+  SpotnoteNote,
+  UNTRUSTED_DATA_NOTICE,
+} from '../shared/types.js';
+
+export interface SpotnoteUser {
+  /** Host application's internal user ID (forwarded in webhook payload; never email). */
+  id: string;
+  /** User's email address used for admin enable/disable lookup in Spotnote's SQLite store. */
+  email: string;
+  /** Whether the user can access `/admin` to enable/disable Spotnote users for this project. */
+  isAdmin?: boolean;
+}
+
+export type GetUserFn = (request: Request) => SpotnoteUser | null | Promise<SpotnoteUser | null>;
+
+export interface EnabledUserRecord {
+  project: string;
+  email: string;
+  enabled: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface SpotnoteWebhookPayload {
+  schemaVersion: typeof SPOTNOTE_SCHEMA_VERSION;
+  batchId: string;
+  submittedAt: string;
+  untrustedDataNotice: typeof UNTRUSTED_DATA_NOTICE;
+  app: {
+    name: string;
+    repo?: string;
+    build?: string;
+  };
+  reporter: {
+    userId: string;
+  };
+  notes: SpotnoteNote[];
+}
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+export interface SpotnoteErrorBody {
+  error: {
+    code: SpotnoteErrorCode;
+    message: string;
+    retryAfterSeconds?: number;
+    details?: ValidationIssue[];
+  };
+}
+
+export interface SpotnoteSuccessBody {
+  ok: true;
+  batchId: string;
+  noteCount: number;
+}
+
+export interface RateLimitConsumeOptions {
+  limit: number;
+  windowMs: number;
+  now: number;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  resetAt: number;
+  retryAfterSeconds?: number;
+}
+
+export interface RateLimitStore {
+  consume(
+    key: string,
+    options: RateLimitConsumeOptions,
+  ): RateLimitResult | Promise<RateLimitResult>;
+}
+
+export interface ValidationLimits {
+  maxBodyBytes: number;
+  maxNotesPerBatch: number;
+  maxNoteTextLength: number;
+  maxTagLength: number;
+  maxRoleLength: number;
+  maxAriaLabelLength: number;
+  maxTestIdLength: number;
+  maxElementTextLength: number;
+  maxHtmlExcerptLength: number;
+  maxSelectorLength: number;
+  maxDomPathLength: number;
+  maxUrlLength: number;
+  maxRouteLength: number;
+  maxBuildLength: number;
+  maxIdLength: number;
+}
+
+export interface SpotnoteRateLimitConfig {
+  limit?: number;
+  windowMs?: number;
+  store?: RateLimitStore;
+}
+
+export interface SpotnoteErrorContext {
+  stage: 'auth' | 'store' | 'rate_limit' | 'csrf' | 'webhook' | 'config' | 'internal';
+}
+
+export interface SpotnoteServerOptions {
+  /** Project identifier (e.g. `'my-app'` or `'other-app'`). Defaults to `process.env.SPOTNOTE_PROJECT`. */
+  project?: string;
+  /** Optional GitHub repository in `owner/name` form. Defaults to `process.env.SPOTNOTE_APP_REPO`. */
+  repo?: string;
+  /** Optional build identifier. Defaults to `process.env.SPOTNOTE_APP_BUILD ?? process.env.NEXT_PUBLIC_APP_BUILD`. */
+  build?: string;
+  /** Host app session lookup returning `{ id, email, isAdmin }` or `null`. */
+  getUser: GetUserFn;
+  /** Server-only Orca webhook URL. Defaults to `process.env.SPOTNOTE_WEBHOOK_URL`. */
+  webhookUrl?: string;
+  /** Optional extra headers for webhook requests (defaults to Bearer `$SPOTNOTE_WEBHOOK_TOKEN` if set). */
+  webhookHeaders?:
+    | Record<string, string>
+    | (() => Record<string, string> | Promise<Record<string, string>>);
+  /** Timeout in ms for forwarding a batch to the webhook. Defaults to 10,000 ms. */
+  webhookTimeoutMs?: number;
+  /** SQLite file path. Defaults to `process.env.SPOTNOTE_DB_PATH`; warns and uses `:memory:` if unset. */
+  dbPath?: string;
+  /** Base route prefix where this handler is mounted. Defaults to `'/api/spotnote'`. */
+  basePath?: string;
+  rateLimit?: SpotnoteRateLimitConfig;
+  limits?: Partial<ValidationLimits>;
+  fetch?: typeof fetch;
+  now?: () => number;
+  generateBatchId?: () => string;
+  onError?: (error: unknown, context: SpotnoteErrorContext) => void;
+  onWarn?: (message: string) => void;
+}
+
+export interface NextRouteContext {
+  params: Promise<{ path?: string[] }> | { path?: string[] };
+}
+
+export interface SpotnoteNextRoute {
+  GET: (request: Request, context?: NextRouteContext) => Promise<Response>;
+  POST: (request: Request, context?: NextRouteContext) => Promise<Response>;
+  close: () => void;
+}
+
+export interface SpotnoteServer extends SpotnoteNextRoute {
+  handler: (request: Request, subpathOverride?: string[]) => Promise<Response>;
+}

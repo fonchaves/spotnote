@@ -1,0 +1,168 @@
+'use client';
+
+import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
+import type { SpotnoteWidget } from './widget/spotnote-widget.js';
+import type {
+  SpotnoteHeadersProvider,
+  SpotnoteLabels,
+  SpotnoteLocale,
+  SpotnoteWidgetPosition,
+} from './widget/types.js';
+
+export interface SpotnoteProps {
+  /** Base path where the Spotnote route handler is mounted. Defaults to `'/api/spotnote'`. */
+  basePath?: string;
+  /** Optional host app build identifier included in submitted batches. */
+  build?: string;
+  /** Built-in UI copy locale (`'pt-BR'` or `'en'`). Defaults to `'pt-BR'`. */
+  locale?: SpotnoteLocale;
+  /** Floating dock and panel corner. Defaults to `'bottom-right'`. */
+  position?: SpotnoteWidgetPosition;
+  /** `localStorage` key used to retain a batch after a failed send. */
+  storageKey?: string;
+  /** Query parameter names explicitly allowlisted in captured URLs/routes. */
+  allowedQueryParams?: readonly string[];
+  /** Partial UI copy override. */
+  labels?: Partial<SpotnoteLabels>;
+  /** Extra request headers (or async factory) sent to `/status` and `/notes`. */
+  headers?: SpotnoteHeadersProvider;
+  /** Fetch credentials mode. Defaults to `'same-origin'`. */
+  credentials?: RequestCredentials;
+  /** Disables the status check and hides the widget when true. */
+  disabled?: boolean;
+  /** Optional custom fetch implementation (primarily for testing). */
+  fetchImpl?: typeof fetch;
+}
+
+function normalizeBasePath(basePath?: string): string {
+  const trimmed = basePath?.trim();
+  if (!trimmed || trimmed === '/') {
+    return '/api/spotnote';
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+/**
+ * Mounts `<spotnote-widget>` only when `GET <basePath>/status` reports
+ * `{ enabled: true }` for the signed-in user. Non-enabled and anonymous users
+ * render nothing and do not load the widget module.
+ */
+export function Spotnote({
+  basePath = '/api/spotnote',
+  build,
+  locale = 'pt-BR',
+  position = 'bottom-right',
+  storageKey,
+  allowedQueryParams,
+  labels,
+  headers,
+  credentials = 'same-origin',
+  disabled = false,
+  fetchImpl,
+}: SpotnoteProps): ReactElement | null {
+  const [enabled, setEnabled] = useState(false);
+  const widgetRef = useRef<SpotnoteWidget | null>(null);
+  const headersRef = useRef<SpotnoteHeadersProvider | undefined>(headers);
+  const fetchRef = useRef<typeof fetch | undefined>(fetchImpl);
+  headersRef.current = headers;
+  fetchRef.current = fetchImpl;
+
+  const normalizedBasePath = normalizeBasePath(basePath);
+
+  useEffect(() => {
+    if (disabled) {
+      setEnabled(false);
+      return;
+    }
+
+    let active = true;
+    const controller = new AbortController();
+
+    async function checkStatusAndLoad() {
+      try {
+        const provider = headersRef.current;
+        const extraHeaders = typeof provider === 'function' ? await provider() : (provider ?? {});
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+        const reqHeaders = new Headers(extraHeaders);
+        reqHeaders.set('accept', 'application/json');
+
+        const fetchFn = fetchRef.current ?? globalThis.fetch;
+        const response = await fetchFn(`${normalizedBasePath}/status`, {
+          method: 'GET',
+          headers: reqHeaders,
+          credentials,
+          signal: controller.signal,
+        });
+
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        if (!response.ok) {
+          setEnabled(false);
+          return;
+        }
+
+        const data = (await response.json()) as { enabled?: unknown };
+        if (!active || controller.signal.aborted || data?.enabled !== true) {
+          setEnabled(false);
+          return;
+        }
+
+        const widgetMod = await import('./widget.js');
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+        widgetMod.registerSpotnoteWidget();
+        setEnabled(true);
+      } catch {
+        if (active && !controller.signal.aborted) {
+          setEnabled(false);
+        }
+      }
+    }
+
+    void checkStatusAndLoad();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [normalizedBasePath, credentials, disabled]);
+
+  useEffect(() => {
+    const el = widgetRef.current;
+    if (!enabled || !el) {
+      return;
+    }
+    el.labels = labels;
+    el.headers = headers;
+    el.credentials = credentials;
+    el.allowedQueryParams = allowedQueryParams;
+    el.fetchImpl = fetchImpl;
+  }, [enabled, labels, headers, credentials, allowedQueryParams, fetchImpl]);
+
+  if (!enabled || disabled) {
+    return null;
+  }
+
+  const elementProps: Record<string, unknown> = {
+    ref: widgetRef,
+    endpoint: `${normalizedBasePath}/notes`,
+    locale,
+    position,
+  };
+  if (build) {
+    elementProps.build = build;
+  }
+  if (storageKey) {
+    elementProps['storage-key'] = storageKey;
+  }
+  if (allowedQueryParams && allowedQueryParams.length > 0) {
+    elementProps['allowed-query-params'] = allowedQueryParams.join(',');
+  }
+
+  return createElement('spotnote-widget', elementProps);
+}
