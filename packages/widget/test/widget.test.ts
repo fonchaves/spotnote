@@ -391,13 +391,21 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(shadow.querySelectorAll('.sn-note-card .sn-note-actions button').length, 3);
   });
 
-  it('disables note editing and removal while sendBatch() is in flight and keeps batch on failure for retry', async () => {
-    domEnv.win.document.body.innerHTML = `<button data-testid="save-btn">Save</button>`;
+  it('disables note editing and removal while sendBatch() is in flight, preserves unsaved edit drafts, and keeps batch on failure for retry', async () => {
+    domEnv.win.document.body.innerHTML = `
+      <button data-testid="save-btn">Save</button>
+      <button data-testid="other-btn">Other</button>
+    `;
     const saveBtn = domEnv.win.document.querySelector(
       '[data-testid="save-btn"]',
     ) as unknown as Element | null;
+    const otherBtn = domEnv.win.document.querySelector(
+      '[data-testid="other-btn"]',
+    ) as unknown as Element | null;
     assert.ok(saveBtn);
+    assert.ok(otherBtn);
     mockRect(domEnv.win, saveBtn);
+    mockRect(domEnv.win, otherBtn);
 
     const storageKey = 'spotnote:test-in-flight-edit';
     const widget = await createWidget({
@@ -406,16 +414,22 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       locale: 'en',
     });
     const note = widget.addNoteForElement(saveBtn, 'Original note text.');
+    const otherNote = widget.addNoteForElement(otherBtn, 'Second note text.');
     const shadow = widget.shadowRoot;
     assert.ok(shadow);
 
-    // Enter inline edit mode before triggering sendBatch()
+    // Enter inline edit mode on the first note and type an unsaved draft before triggering sendBatch()
     const editBtnBefore = shadow.querySelector(
       '[data-spotnote-action="edit-note"]',
     ) as HTMLButtonElement | null;
     assert.ok(editBtnBefore);
     editBtnBefore.click();
-    assert.ok(shadow.querySelector('.sn-note-card textarea'));
+    const editTextareaBefore = shadow.querySelector(
+      '.sn-note-card textarea',
+    ) as HTMLTextAreaElement | null;
+    assert.ok(editTextareaBefore);
+    editTextareaBefore.value = 'Unsaved draft edit.';
+    editTextareaBefore.dispatchEvent(new domEnv.win.Event('input') as unknown as Event);
 
     let resolveFetch!: (res: Response) => void;
     widget.fetchImpl = () =>
@@ -425,8 +439,23 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
 
     const sendPromise = widget.sendBatch();
 
-    // While in flight: inline edit is closed, UI buttons are disabled, and programmatic edits/removals are rejected
-    assert.equal(shadow.querySelector('.sn-note-card textarea'), null);
+    // While in flight: inline edit controls are disabled with the draft preserved,
+    // non-editing note action buttons are disabled, and programmatic edits/removals are rejected
+    const editTextareaDuring = shadow.querySelector(
+      '.sn-note-card textarea',
+    ) as HTMLTextAreaElement | null;
+    const saveEditDuring = shadow.querySelector(
+      '.sn-note-card .sn-btn-primary',
+    ) as HTMLButtonElement | null;
+    const cancelEditDuring = shadow.querySelector(
+      '.sn-note-card .sn-note-actions button:last-child',
+    ) as HTMLButtonElement | null;
+    assert.ok(editTextareaDuring);
+    assert.equal(editTextareaDuring.value, 'Unsaved draft edit.');
+    assert.equal(editTextareaDuring.disabled, true);
+    assert.equal(saveEditDuring?.disabled, true);
+    assert.equal(cancelEditDuring?.disabled, true);
+
     const editBtnDuring = shadow.querySelector(
       '[data-spotnote-action="edit-note"]',
     ) as HTMLButtonElement | null;
@@ -436,10 +465,10 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(editBtnDuring?.disabled, true);
     assert.equal(removeBtnDuring?.disabled, true);
     assert.equal(widget.updateNote(note.id, 'Edited while sending'), false);
-    assert.equal(widget.removeNote(note.id), false);
+    assert.equal(widget.removeNote(otherNote.id), false);
     assert.equal(widget.notes[0]?.text, 'Original note text.');
 
-    // Simulate failed response: batch is preserved and controls are re-enabled for edit/retry
+    // Simulate failed response: batch and unsaved draft are preserved and controls are re-enabled
     resolveFetch(
       new Response(JSON.stringify({ error: { code: 'UPSTREAM_ERROR' } }), {
         status: 502,
@@ -448,25 +477,29 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     );
     const firstResult = await sendPromise;
     assert.equal(firstResult, false);
-    assert.equal(widget.notes.length, 1);
+    assert.equal(widget.notes.length, 2);
     assert.equal(widget.notes[0]?.text, 'Original note text.');
     assert.ok(domEnv.win.localStorage.getItem(storageKey));
 
-    const editBtnAfter = shadow.querySelector(
-      '[data-spotnote-action="edit-note"]',
+    const editTextareaAfter = shadow.querySelector(
+      '.sn-note-card textarea',
+    ) as HTMLTextAreaElement | null;
+    const saveEditAfter = shadow.querySelector(
+      '.sn-note-card .sn-btn-primary',
     ) as HTMLButtonElement | null;
-    const removeBtnAfter = shadow.querySelector(
-      '[data-spotnote-action="remove-note"]',
-    ) as HTMLButtonElement | null;
-    assert.equal(editBtnAfter?.disabled, false);
-    assert.equal(removeBtnAfter?.disabled, false);
+    assert.ok(editTextareaAfter);
+    assert.equal(editTextareaAfter.value, 'Unsaved draft edit.');
+    assert.equal(editTextareaAfter.disabled, false);
+    assert.equal(saveEditAfter?.disabled, false);
 
-    // User can edit and retry successfully after failure
-    assert.equal(widget.updateNote(note.id, 'Edited before retry.'), true);
+    // User can save the preserved draft and retry successfully after failure
+    saveEditAfter?.click();
+    assert.equal(widget.notes[0]?.text, 'Unsaved draft edit.');
+
     const sentPayloads: SpotnoteBatchRequest[] = [];
     widget.fetchImpl = async (_url: string | URL | Request, init?: RequestInit) => {
       sentPayloads.push(JSON.parse(String(init?.body)) as SpotnoteBatchRequest);
-      return new Response(JSON.stringify({ ok: true, batchId: 'b-retry', noteCount: 1 }), {
+      return new Response(JSON.stringify({ ok: true, batchId: 'b-retry', noteCount: 2 }), {
         status: 202,
         headers: { 'content-type': 'application/json' },
       });
@@ -474,7 +507,7 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
 
     const retryResult = await widget.sendBatch();
     assert.equal(retryResult, true);
-    assert.equal(sentPayloads[0]?.notes[0]?.text, 'Edited before retry.');
+    assert.equal(sentPayloads[0]?.notes[0]?.text, 'Unsaved draft edit.');
     assert.equal(widget.notes.length, 0);
     assert.equal(domEnv.win.localStorage.getItem(storageKey), null);
   });

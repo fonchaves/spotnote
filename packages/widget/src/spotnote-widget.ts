@@ -72,6 +72,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _errorCode?: SpotnoteErrorCode;
   private _errorMessage?: string;
   private _editingNoteId: string | null = null;
+  private _editingDraft = '';
   private _composerTarget: Element | null = null;
   private _composerSelector = '';
   private _flashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -324,8 +325,13 @@ export class SpotnoteWidget extends BaseHTMLElement {
 
   closePanel(): void {
     this._panelOpen = false;
-    this._editingNoteId = null;
+    this.clearEditingState();
     this.renderAll();
+  }
+
+  private clearEditingState(): void {
+    this._editingNoteId = null;
+    this._editingDraft = '';
   }
 
   addNoteForElement(element: Element, text: string): SpotnoteNote {
@@ -368,7 +374,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
       return note;
     });
     if (updated) {
-      this._editingNoteId = null;
+      this.clearEditingState();
       this.syncPersistedFailureIfActive();
       this.renderAll();
     }
@@ -386,7 +392,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
     this._anchors.delete(id);
     if (this._editingNoteId === id) {
-      this._editingNoteId = null;
+      this.clearEditingState();
     }
     if (this._notes.length === 0) {
       this._errorCode = undefined;
@@ -415,7 +421,6 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
 
     this._sending = true;
-    this._editingNoteId = null;
     this.renderAll();
 
     const notesSnapshot = [...this._notes];
@@ -458,7 +463,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
         for (const id of sentIds) {
           this._anchors.delete(id);
         }
-        this._editingNoteId = null;
+        this.clearEditingState();
         this._errorCode = undefined;
         this._errorMessage = undefined;
         this._hasPersistedFailure = false;
@@ -1105,7 +1110,8 @@ export class SpotnoteWidget extends BaseHTMLElement {
       if (this._editingNoteId === note.id) {
         const editInput = doc.createElement('textarea');
         editInput.className = 'sn-textarea';
-        editInput.value = note.text;
+        editInput.value = this._editingDraft;
+        editInput.disabled = this._sending;
 
         const actions = doc.createElement('div');
         actions.className = 'sn-note-actions';
@@ -1114,6 +1120,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
         saveBtn.type = 'button';
         saveBtn.className = 'sn-btn sn-btn-sm sn-btn-primary';
         saveBtn.textContent = labels.saveButton;
+        saveBtn.disabled = this._sending || this._editingDraft.trim().length === 0;
         saveBtn.addEventListener('click', () => {
           this.updateNote(note.id, editInput.value);
         });
@@ -1122,21 +1129,29 @@ export class SpotnoteWidget extends BaseHTMLElement {
         cancelBtn.type = 'button';
         cancelBtn.className = 'sn-btn sn-btn-sm';
         cancelBtn.textContent = labels.cancelButton;
+        cancelBtn.disabled = this._sending;
         cancelBtn.addEventListener('click', () => {
-          this._editingNoteId = null;
+          if (this._sending) {
+            return;
+          }
+          this.clearEditingState();
           this.renderAll();
         });
 
         editInput.addEventListener('input', () => {
-          saveBtn.disabled = editInput.value.trim().length === 0;
+          this._editingDraft = editInput.value;
+          saveBtn.disabled = this._sending || editInput.value.trim().length === 0;
         });
         editInput.addEventListener('keydown', (event) => {
+          if (this._sending) {
+            return;
+          }
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault();
             this.updateNote(note.id, editInput.value);
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            this._editingNoteId = null;
+            this.clearEditingState();
             this.renderAll();
           }
         });
@@ -1172,6 +1187,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
             return;
           }
           this._editingNoteId = note.id;
+          this._editingDraft = note.text;
           this.renderAll();
         });
 
