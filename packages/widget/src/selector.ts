@@ -63,9 +63,12 @@ function isUniqueSelector(root: ParentNode, selector: string, target: Element): 
 }
 
 function getDirectAnchorCandidates(element: Element): string[] {
+  if (isInsideMaskedSubtree(element)) {
+    return [];
+  }
+
   const tag = element.tagName.toLowerCase();
   const candidates: string[] = [];
-  const masked = isInsideMaskedSubtree(element);
 
   for (const attr of TEST_ID_ATTRIBUTES) {
     const val = element.getAttribute(attr)?.trim();
@@ -79,24 +82,22 @@ function getDirectAnchorCandidates(element: Element): string[] {
     candidates.push(`#${escapeCssIdent(id)}`);
   }
 
-  if (!masked) {
-    const ariaLabel = element.getAttribute('aria-label')?.trim();
-    if (ariaLabel && ariaLabel.length <= MAX_ARIA_SELECTOR_LENGTH) {
-      candidates.push(`${tag}[aria-label="${escapeCssAttrValue(ariaLabel)}"]`);
-    }
+  const ariaLabel = element.getAttribute('aria-label')?.trim();
+  if (ariaLabel && ariaLabel.length <= MAX_ARIA_SELECTOR_LENGTH) {
+    candidates.push(`${tag}[aria-label="${escapeCssAttrValue(ariaLabel)}"]`);
+  }
 
-    const role = element.getAttribute('role')?.trim();
-    const ariaLabelledBy = element.getAttribute('aria-labelledby')?.trim();
-    if (role && ariaLabelledBy) {
-      candidates.push(
-        `${tag}[role="${escapeCssAttrValue(role)}"][aria-labelledby="${escapeCssAttrValue(ariaLabelledBy)}"]`,
-      );
-    }
+  const role = element.getAttribute('role')?.trim();
+  const ariaLabelledBy = element.getAttribute('aria-labelledby')?.trim();
+  if (role && ariaLabelledBy) {
+    candidates.push(
+      `${tag}[role="${escapeCssAttrValue(role)}"][aria-labelledby="${escapeCssAttrValue(ariaLabelledBy)}"]`,
+    );
+  }
 
-    const nameAttr = element.getAttribute('name')?.trim();
-    if (nameAttr && nameAttr.length <= MAX_ARIA_SELECTOR_LENGTH) {
-      candidates.push(`${tag}[name="${escapeCssAttrValue(nameAttr)}"]`);
-    }
+  const nameAttr = element.getAttribute('name')?.trim();
+  if (nameAttr && nameAttr.length <= MAX_ARIA_SELECTOR_LENGTH) {
+    candidates.push(`${tag}[name="${escapeCssAttrValue(nameAttr)}"]`);
   }
 
   if (id && isVolatileId(id)) {
@@ -107,6 +108,10 @@ function getDirectAnchorCandidates(element: Element): string[] {
 }
 
 function getBestSegment(element: Element): string {
+  if (isInsideMaskedSubtree(element)) {
+    return getIndexedTagSegment(element);
+  }
+
   const tag = element.tagName.toLowerCase();
 
   for (const attr of TEST_ID_ATTRIBUTES) {
@@ -121,11 +126,9 @@ function getBestSegment(element: Element): string {
     return `#${escapeCssIdent(id)}`;
   }
 
-  if (!isInsideMaskedSubtree(element)) {
-    const ariaLabel = element.getAttribute('aria-label')?.trim();
-    if (ariaLabel && ariaLabel.length <= MAX_ARIA_SELECTOR_LENGTH) {
-      return `${tag}[aria-label="${escapeCssAttrValue(ariaLabel)}"]`;
-    }
+  const ariaLabel = element.getAttribute('aria-label')?.trim();
+  if (ariaLabel && ariaLabel.length <= MAX_ARIA_SELECTOR_LENGTH) {
+    return `${tag}[aria-label="${escapeCssAttrValue(ariaLabel)}"]`;
   }
 
   return getIndexedTagSegment(element);
@@ -211,7 +214,7 @@ export function buildDomPath(element: Element): string {
 
   while (current) {
     const tag = current.tagName.toLowerCase();
-    const id = current.getAttribute('id')?.trim();
+    const id = isInsideMaskedSubtree(current) ? undefined : current.getAttribute('id')?.trim();
     if (id && !isVolatileId(id)) {
       segments.unshift(`${tag}#${escapeCssIdent(id)}`);
     } else {

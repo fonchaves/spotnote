@@ -25,8 +25,8 @@ The machine-readable JSON Schema for the webhook payload is at [webhook-payload.
 - **URL sanitization:** By default the widget captures only `origin + pathname`, stripping embedded credentials, URL fragments (`#...`), and all query parameters so reset tokens, session credentials, or PII in query/fragment values are never captured. Host apps may explicitly allowlist safe query parameter names via `allowed-query-params` / `allowedQueryParams`.
 - **Masking** runs in the widget before any text or HTML is truncated:
   - Form field values (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) are always replaced with `[REDACTED]`, and `checked` / `selected` attributes are stripped.
-  - Any element with `[data-spotnote-mask]` or inside a `[data-spotnote-mask]` ancestor has its text, children, and non-structural attributes redacted, and its `aria-label` is never embedded into CSS selectors.
-  - `<script>`, `<style>`, `<noscript>`, `<template>`, HTML comments, and `data:` URIs in `src`/`href` are stripped or redacted.
+  - Any element with `[data-spotnote-mask]` or inside a `[data-spotnote-mask]` ancestor has its text, children, and all attributes redacted (retaining only an empty `data-spotnote-mask` marker), and none of its attributes are embedded into CSS selectors or DOM paths.
+  - `<script>`, `<style>`, `<noscript>`, `<template>`, HTML comments, `mailto:`/`tel:`/`data:` URIs, and query/fragment portions of `href`/`src` attributes are stripped or redacted.
 - **Webhook URL confidentiality:** `webhookUrl` is read from server configuration only and is never sent to the browser or echoed in error responses.
 
 ---

@@ -53,8 +53,8 @@ Keep both packages free of runtime dependencies; prefer platform Web APIs (`HTML
 Treat changes in these areas as high-risk and test thoroughly:
 
 1. **Privacy & LGPD masking (`packages/widget/src/masking.ts`, `packages/widget/src/selector.ts`, `packages/widget/src/capture.ts`)**:
-   - Form field values (`input`, `textarea`, `select`, `option`, `[contenteditable]`) and anything inside `[data-spotnote-mask]` must always be redacted before trimming.
-   - Masked elements' `aria-label` must never leak into CSS selectors.
+   - Form field values (`input`, `textarea`, `select`, `option`, `[contenteditable]`) and anything inside `[data-spotnote-mask]` (including all attributes on masked nodes and their descendants) must always be redacted before trimming.
+   - Masked elements' attributes must never leak into CSS selectors or DOM paths.
    - Captured URLs must strip credentials, fragments, and all query parameters by default, keeping query params only when explicitly allowlisted by name.
    - Never capture screenshots or user PII.
 2. **Authorization, rate limiting, and webhook confidentiality (`packages/server/src/handler.ts`, `packages/server/src/validation.ts`, `packages/server/src/rate-limit.ts`)**:

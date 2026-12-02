@@ -37,18 +37,33 @@ describe('buildStableSelector & buildDomPath', () => {
     assert.equal(buildStableSelector(must(buttons[2]), doc), 'button[aria-label="Open menu"]');
   });
 
-  it('never leaks aria-label into selectors for elements inside [data-spotnote-mask]', () => {
+  it('never leaks attributes into selectors or DOM paths for elements inside [data-spotnote-mask]', () => {
     const { doc } = setupDom(`
-      <section data-spotnote-mask>
-        <button aria-label="CPF 123.456.789-00">Copy</button>
-      </section>
+      <main data-testid="account-panel">
+        <section id="masked-john@example.com" data-spotnote-mask>
+          <button
+            id="btn-user@example.com"
+            name="user@example.com"
+            data-testid="cpf-12345678900"
+            aria-label="CPF 123.456.789-00"
+          >Copy</button>
+        </section>
+      </main>
     `);
     const btn = must(doc.querySelector('button'));
     const selector = buildStableSelector(btn, doc);
-    assert.ok(
-      !selector.includes('123.456.789-00'),
-      `Selector leaked masked aria-label: ${selector}`,
-    );
+    const domPath = buildDomPath(btn);
+
+    for (const secret of [
+      'john@example.com',
+      'user@example.com',
+      'cpf-12345678900',
+      '123.456.789-00',
+    ]) {
+      assert.ok(!selector.includes(secret), `Selector leaked masked attr "${secret}": ${selector}`);
+      assert.ok(!domPath.includes(secret), `DOM path leaked masked attr "${secret}": ${domPath}`);
+    }
+    assert.equal(selector, '[data-testid="account-panel"] > section > button');
     assert.equal(doc.querySelector(selector), btn);
   });
 

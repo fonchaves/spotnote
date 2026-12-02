@@ -324,4 +324,27 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(clearedNote.context.url, 'https://beta.example.com/reset');
     assert.equal(clearedNote.context.route, '/reset');
   });
+
+  it('registers custom tag names safely even after default spotnote-widget registration', async () => {
+    const mod = (await import(
+      `../src/spotnote-widget.js?t=custom-tags-${Date.now()}`
+    )) as typeof import('../src/spotnote-widget.js');
+
+    const defaultCtor = mod.registerSpotnoteWidget();
+    const secondCtor = mod.registerSpotnoteWidget('custom-spotnote');
+    const thirdCtor = mod.registerSpotnoteWidget('another-spotnote');
+    const idempotentCtor = mod.registerSpotnoteWidget('custom-spotnote');
+
+    assert.equal(defaultCtor, mod.SpotnoteWidget);
+    assert.ok(secondCtor);
+    assert.ok(thirdCtor);
+    assert.notEqual(secondCtor, defaultCtor);
+    assert.notEqual(thirdCtor, secondCtor);
+    assert.equal(idempotentCtor, secondCtor);
+
+    const customEl = domEnv.win.document.createElement('custom-spotnote');
+    domEnv.win.document.body.appendChild(customEl);
+    assert.ok((customEl as unknown) instanceof mod.SpotnoteWidget);
+    assert.ok(customEl.shadowRoot);
+  });
 });

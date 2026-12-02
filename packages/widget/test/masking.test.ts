@@ -90,48 +90,112 @@ describe('masking (LGPD & form field protection)', () => {
     );
   });
 
-  it('masks elements with [data-spotnote-mask] and any nested descendants inside it', () => {
+  it('masks elements with [data-spotnote-mask] and redacts all attribute values on masked nodes and descendants', () => {
     const { doc } = setupDom(`
       <div id="card">
         <h2>Customer summary</h2>
-        <div data-spotnote-mask title="Secret tooltip" aria-label="CPF 123.456.789-00">
-          <span id="nested-pii" data-secret="top-secret">John Doe — 123.456.789-00</span>
+        <div
+          id="user-john@example.com"
+          name="john@example.com"
+          data-spotnote-mask="cpf-123.456.789-00"
+          data-testid="customer-john"
+          title="Secret tooltip"
+          aria-label="CPF 123.456.789-00"
+        >
+          <input
+            id="nested-pii"
+            name="alice@example.com"
+            value="secret-value"
+            placeholder="123.456.789-00"
+            data-secret="top-secret"
+            data-testid="pii-input-42"
+            title="Private title"
+            aria-label="Alice CPF"
+          />
+          <a
+            id="reset-link"
+            href="https://beta.example.com/reset?token=secret-reset-token#frag"
+            title="Reset for alice@example.com"
+          >
+            John Doe — 123.456.789-00
+          </a>
         </div>
       </div>
     `);
 
-    const nested = must(doc.getElementById('nested-pii'));
-    assert.equal(extractMaskedElementText(nested), REDACTED_PLACEHOLDER);
-    const nestedHtml = extractMaskedHtmlExcerpt(nested);
-    assert.ok(!nestedHtml.includes('John Doe'), nestedHtml);
-    assert.ok(!nestedHtml.includes('123.456.789-00'), nestedHtml);
-    assert.ok(!nestedHtml.includes('top-secret'), nestedHtml);
-    assert.ok(nestedHtml.includes(REDACTED_PLACEHOLDER), nestedHtml);
+    const nestedInput = must(doc.getElementById('nested-pii'));
+    assert.equal(extractMaskedElementText(nestedInput), REDACTED_PLACEHOLDER);
+    const nestedInputHtml = extractMaskedHtmlExcerpt(nestedInput);
+    for (const secret of [
+      'nested-pii',
+      'alice@example.com',
+      'secret-value',
+      '123.456.789-00',
+      'top-secret',
+      'pii-input-42',
+      'Private title',
+      'Alice CPF',
+    ]) {
+      assert.ok(
+        !nestedInputHtml.includes(secret),
+        `nestedInputHtml leaked "${secret}": ${nestedInputHtml}`,
+      );
+    }
+    assert.equal(nestedInputHtml, '<input data-spotnote-mask="">');
+
+    const resetLink = must(doc.getElementById('reset-link'));
+    const resetLinkHtml = extractMaskedHtmlExcerpt(resetLink);
+    for (const secret of [
+      'reset-link',
+      'secret-reset-token',
+      'frag',
+      'alice@example.com',
+      'John Doe',
+    ]) {
+      assert.ok(
+        !resetLinkHtml.includes(secret),
+        `resetLinkHtml leaked "${secret}": ${resetLinkHtml}`,
+      );
+    }
+    assert.equal(resetLinkHtml, `<a data-spotnote-mask="">${REDACTED_PLACEHOLDER}</a>`);
 
     const card = must(doc.getElementById('card'));
     const cardText = extractMaskedElementText(card);
     const cardHtml = extractMaskedHtmlExcerpt(card);
     assert.ok(cardText.includes('Customer summary'), cardText);
-    assert.ok(!cardText.includes('John Doe'), cardText);
-    assert.ok(!cardHtml.includes('Secret tooltip'), cardHtml);
-    assert.ok(!cardHtml.includes('123.456.789-00'), cardHtml);
+    for (const secret of [
+      'John Doe',
+      'user-john@example.com',
+      'john@example.com',
+      'customer-john',
+      'Secret tooltip',
+      '123.456.789-00',
+      'alice@example.com',
+      'secret-reset-token',
+    ]) {
+      assert.ok(!cardText.includes(secret), `cardText leaked "${secret}": ${cardText}`);
+      assert.ok(!cardHtml.includes(secret), `cardHtml leaked "${secret}": ${cardHtml}`);
+    }
   });
 
-  it('strips scripts, styles, comments, and redacts data: URIs before truncating', () => {
+  it('strips scripts, styles, comments, and sanitizes data:, mailto:, tel:, and href/src query strings before truncating', () => {
     const { doc } = setupDom(`
       <div id="rich">
         <!-- internal server comment -->
         <script>window.__NEXT_DATA__ = { secret: "leaked-token" };</script>
         <style>.hidden { color: red; }</style>
         <img src="data:image/png;base64,AAAASECRETBASE64DATA" alt="Avatar" />
+        <a href="https://beta.example.com/invite?token=secret-invite#hash">Invite</a>
+        <a href="mailto:private@example.com">Email</a>
+        <a href="tel:+5511999999999">Call</a>
         <p data-spotnote-mask>${'SENSITIVE-PII-'.repeat(50)}</p>
         <p>Visible label</p>
       </div>
     `);
 
     const rich = must(doc.getElementById('rich'));
-    const text = extractMaskedElementText(rich, 60);
-    const html = extractMaskedHtmlExcerpt(rich, 180);
+    const text = extractMaskedElementText(rich, 80);
+    const html = extractMaskedHtmlExcerpt(rich, 400);
 
     assert.ok(!text.includes('leaked-token'), text);
     assert.ok(!text.includes('SENSITIVE-PII'), text);
@@ -140,8 +204,15 @@ describe('masking (LGPD & form field protection)', () => {
     assert.ok(!html.includes('leaked-token'), html);
     assert.ok(!html.includes('internal server comment'), html);
     assert.ok(!html.includes('AAAASECRETBASE64DATA'), html);
+    assert.ok(!html.includes('secret-invite'), html);
+    assert.ok(!html.includes('#hash'), html);
+    assert.ok(!html.includes('private@example.com'), html);
+    assert.ok(!html.includes('+5511999999999'), html);
     assert.ok(!html.includes('SENSITIVE-PII'), html);
     assert.ok(html.includes(`data:${REDACTED_PLACEHOLDER}`), html);
-    assert.ok(html.length <= 180, `Expected html length <= 180, got ${html.length}`);
+    assert.ok(html.includes(`mailto:${REDACTED_PLACEHOLDER}`), html);
+    assert.ok(html.includes(`tel:${REDACTED_PLACEHOLDER}`), html);
+    assert.ok(html.includes('href="https://beta.example.com/invite"'), html);
+    assert.ok(html.length <= 400, `Expected html length <= 400, got ${html.length}`);
   });
 });

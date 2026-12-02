@@ -1246,11 +1246,33 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 }
 
-export function registerSpotnoteWidget(tagName = 'spotnote-widget'): void {
+const baseRegisteredInRegistry = new WeakSet<CustomElementRegistry>();
+
+export function registerSpotnoteWidget(
+  tagName = 'spotnote-widget',
+): CustomElementConstructor | undefined {
   if (typeof globalThis.customElements === 'undefined') {
-    return;
+    return undefined;
   }
-  if (!globalThis.customElements.get(tagName)) {
-    globalThis.customElements.define(tagName, SpotnoteWidget);
+  const registry = globalThis.customElements as CustomElementRegistry & {
+    getName?: (ctor: CustomElementConstructor) => string | null;
+  };
+  const existing = registry.get(tagName);
+  if (existing) {
+    return existing;
   }
+
+  const baseAlreadyUsed =
+    baseRegisteredInRegistry.has(registry) ||
+    (typeof registry.getName === 'function' && registry.getName(SpotnoteWidget) !== null);
+
+  const ctor: CustomElementConstructor = baseAlreadyUsed
+    ? class extends SpotnoteWidget {}
+    : SpotnoteWidget;
+
+  registry.define(tagName, ctor);
+  if (ctor === SpotnoteWidget) {
+    baseRegisteredInRegistry.add(registry);
+  }
+  return ctor;
 }

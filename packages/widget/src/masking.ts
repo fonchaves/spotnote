@@ -3,18 +3,6 @@ export const MASK_ATTRIBUTE = 'data-spotnote-mask' as const;
 export const DEFAULT_MAX_ELEMENT_TEXT_LENGTH = 500;
 export const DEFAULT_MAX_HTML_EXCERPT_LENGTH = 1_000;
 
-const SAFE_MASKED_ATTRIBUTES = new Set([
-  'id',
-  'class',
-  'role',
-  'type',
-  'name',
-  'data-testid',
-  'data-test-id',
-  'data-test',
-  MASK_ATTRIBUTE,
-]);
-
 const STRIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
 const FORM_VALUE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
 const COMMENT_NODE_TYPE = 8;
@@ -40,27 +28,60 @@ export function isFormFieldElement(element: Element): boolean {
   return isContentEditableElement(element);
 }
 
+/**
+ * Build a minimal redacted shell for any element inside `[data-spotnote-mask]`.
+ * Strips all attributes (including id, name, value, placeholder, data-*, aria-label,
+ * title, href, src, class, and any value on data-spotnote-mask itself) so user-derived
+ * attribute values can never bypass masking.
+ */
 function buildMaskedShell(element: Element): Element {
   const doc = element.ownerDocument;
   const shell = doc.createElement(element.tagName.toLowerCase());
-  for (const attr of Array.from(element.attributes)) {
-    const lowerName = attr.name.toLowerCase();
-    if (SAFE_MASKED_ATTRIBUTES.has(lowerName)) {
-      shell.setAttribute(attr.name, attr.value);
-    }
-  }
-  if (!shell.hasAttribute(MASK_ATTRIBUTE)) {
-    shell.setAttribute(MASK_ATTRIBUTE, '');
-  }
+  shell.setAttribute(MASK_ATTRIBUTE, '');
   shell.textContent = REDACTED_PLACEHOLDER;
   return shell;
+}
+
+function redactMaskedNodeInPlace(cloneEl: Element): void {
+  for (const attr of Array.from(cloneEl.attributes)) {
+    cloneEl.removeAttribute(attr.name);
+  }
+  cloneEl.setAttribute(MASK_ATTRIBUTE, '');
+  cloneEl.textContent = REDACTED_PLACEHOLDER;
+}
+
+function sanitizeUrlAttributeValue(rawValue: string): string {
+  const trimmed = rawValue.trim();
+  if (/^data:/i.test(trimmed)) {
+    return `data:${REDACTED_PLACEHOLDER}`;
+  }
+  if (/^(mailto|tel):/i.test(trimmed)) {
+    const scheme = trimmed.split(':', 1)[0]?.toLowerCase() ?? 'mailto';
+    return `${scheme}:${REDACTED_PLACEHOLDER}`;
+  }
+  if (trimmed.includes('?') || trimmed.includes('#')) {
+    try {
+      const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+      const parsed = new URL(trimmed, 'http://spotnote.invalid');
+      if (hasScheme && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return trimmed.split(/[?#]/, 1)[0] ?? '';
+      }
+      return hasScheme ? `${parsed.origin}${parsed.pathname}` : parsed.pathname;
+    } catch {
+      return trimmed.split(/[?#]/, 1)[0] ?? '';
+    }
+  }
+  return rawValue;
 }
 
 function sanitizeAttributeValues(element: Element): void {
   for (const attr of Array.from(element.attributes)) {
     const lowerName = attr.name.toLowerCase();
-    if ((lowerName === 'src' || lowerName === 'href') && /^\s*data:/i.test(attr.value)) {
-      element.setAttribute(attr.name, `data:${REDACTED_PLACEHOLDER}`);
+    if (lowerName === 'src' || lowerName === 'href') {
+      const sanitized = sanitizeUrlAttributeValue(attr.value);
+      if (sanitized !== attr.value) {
+        element.setAttribute(attr.name, sanitized);
+      }
     }
   }
 }
@@ -80,12 +101,7 @@ function sanitizeCloneNode(cloneEl: Element, liveEl?: Element): void {
   const tag = cloneEl.tagName.toUpperCase();
 
   if (cloneEl.hasAttribute(MASK_ATTRIBUTE)) {
-    for (const attr of Array.from(cloneEl.attributes)) {
-      if (!SAFE_MASKED_ATTRIBUTES.has(attr.name.toLowerCase())) {
-        cloneEl.removeAttribute(attr.name);
-      }
-    }
-    cloneEl.textContent = REDACTED_PLACEHOLDER;
+    redactMaskedNodeInPlace(cloneEl);
     return;
   }
 
