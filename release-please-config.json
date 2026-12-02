@@ -6,11 +6,13 @@
   "packages": {
     "packages/server": {
       "package-name": "@fonchaves/spotnote-server",
-      "component": "spotnote-server"
+      "component": "spotnote-server",
+      "release-as": "0.2.1"
     },
     "packages/widget": {
       "package-name": "@fonchaves/spotnote-widget",
-      "component": "spotnote-widget"
+      "component": "spotnote-widget",
+      "release-as": "0.2.1"
     }
   }
 }
