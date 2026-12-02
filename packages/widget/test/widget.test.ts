@@ -680,5 +680,32 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(thirdPartyReplaceCalls, 1);
     assert.equal(domEnv.win.location.pathname, '/third-party-replace');
     assert.equal(widgetRenderCalls, 0);
+
+    // If the third-party later restores the pre-widget methods, a newly connected widget must re-wrap them
+    const preThirdPartyPush = domEnv.win.history.pushState;
+    const restoredOrigPush: History['pushState'] = (...args) => {
+      return Reflect.apply(ourPush, domEnv.win.history, args);
+    };
+    assert.notEqual(preThirdPartyPush, restoredOrigPush);
+    domEnv.win.history.pushState = restoredOrigPush;
+
+    const rawWidget2 = domEnv.win.document.createElement(tagName);
+    rawWidget2.setAttribute('endpoint', '/api/spotnote');
+    rawWidget2.setAttribute('locale', 'en');
+    domEnv.win.document.body.appendChild(rawWidget2);
+    const widget2 = rawWidget2 as unknown as SpotnoteWidget;
+
+    const internal2 = widget2 as unknown as { renderAll: () => void };
+    const origRenderAll2 = internal2.renderAll.bind(widget2);
+    let widget2RenderCalls = 0;
+    internal2.renderAll = () => {
+      widget2RenderCalls += 1;
+      origRenderAll2();
+    };
+
+    domEnv.win.history.pushState({}, '', '/after-restore');
+    assert.equal(widget2RenderCalls, 1);
+    (rawWidget2 as unknown as HTMLElement).remove();
+    assert.equal(domEnv.win.history.pushState, restoredOrigPush);
   });
 });

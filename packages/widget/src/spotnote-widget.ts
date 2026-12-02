@@ -106,19 +106,16 @@ function detachHistoryListener(history: History, listener: () => void): void {
 
   if (state.origPushState && history.pushState === state.wrappedPushState) {
     history.pushState = state.origPushState;
-    state.origPushState = undefined;
-    state.wrappedPushState = undefined;
   }
-
   if (state.origReplaceState && history.replaceState === state.wrappedReplaceState) {
     history.replaceState = state.origReplaceState;
-    state.origReplaceState = undefined;
-    state.wrappedReplaceState = undefined;
   }
 
-  if (!state.wrappedPushState && !state.wrappedReplaceState) {
-    historyPatches.delete(history);
-  }
+  state.origPushState = undefined;
+  state.origReplaceState = undefined;
+  state.wrappedPushState = undefined;
+  state.wrappedReplaceState = undefined;
+  historyPatches.delete(history);
 }
 
 export class SpotnoteWidget extends BaseHTMLElement {
