@@ -6,6 +6,7 @@ export {
   captureBoundingBox,
   captureElementContext,
   captureViewport,
+  type SanitizePageUrlOptions,
   sanitizePageUrl,
 } from './capture.js';
 export { EN_LABELS, formatErrorMessage, PT_BR_LABELS, resolveLabels } from './locales.js';

@@ -22,6 +22,7 @@ The machine-readable JSON Schema for the webhook payload is at [webhook-payload.
 
 - **No screenshots** are captured or transmitted.
 - **Reporter identity** contains only `reporter.userId` (the host application's internal user ID returned by `authorize(request)`), never email, name, or session tokens.
+- **URL sanitization:** By default the widget captures only `origin + pathname`, stripping embedded credentials, URL fragments (`#...`), and all query parameters so reset tokens, session credentials, or PII in query/fragment values are never captured. Host apps may explicitly allowlist safe query parameter names via `allowed-query-params` / `allowedQueryParams`.
 - **Masking** runs in the widget before any text or HTML is truncated:
   - Form field values (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) are always replaced with `[REDACTED]`, and `checked` / `selected` attributes are stripped.
   - Any element with `[data-spotnote-mask]` or inside a `[data-spotnote-mask]` ancestor has its text, children, and non-structural attributes redacted, and its `aria-label` is never embedded into CSS selectors.
@@ -49,8 +50,8 @@ Body (`SpotnoteBatchRequest`):
       "text": "The primary checkout button wraps onto two lines on iPad.",
       "capturedAt": "2026-12-02T01:30:00.000Z",
       "context": {
-        "url": "https://beta.example.com/checkout?plan=pro",
-        "route": "/checkout?plan=pro",
+        "url": "https://beta.example.com/checkout",
+        "route": "/checkout",
         "selector": "[data-testid=\"checkout-submit\"]",
         "domPath": "html > body > main#app > section > button",
         "elementText": "Complete order",
@@ -123,8 +124,8 @@ Body (`SpotnoteWebhookPayload`, validated against [webhook-payload.schema.json](
       "text": "The primary checkout button wraps onto two lines on iPad.",
       "capturedAt": "2026-12-02T01:30:00.000Z",
       "context": {
-        "url": "https://beta.example.com/checkout?plan=pro",
-        "route": "/checkout?plan=pro",
+        "url": "https://beta.example.com/checkout",
+        "route": "/checkout",
         "selector": "[data-testid=\"checkout-submit\"]",
         "domPath": "html > body > main#app > section > button",
         "elementText": "Complete order",

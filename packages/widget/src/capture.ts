@@ -2,6 +2,14 @@ import { extractMaskedElementText, extractMaskedHtmlExcerpt } from './masking.js
 import { buildDomPath, buildStableSelector } from './selector.js';
 import type { BoundingBox, NoteContext, ViewportInfo } from './types.js';
 
+export interface SanitizePageUrlOptions {
+  /**
+   * Query parameter names explicitly allowlisted by the host app.
+   * By default no query parameters are kept (only origin + pathname).
+   */
+  allowedQueryParams?: Iterable<string>;
+}
+
 function round2(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;
@@ -9,15 +17,59 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function sanitizePageUrl(href: string): { url: string; route: string } {
+function normalizeAllowedQueryParams(allowed?: Iterable<string>): Set<string> | null {
+  if (!allowed) {
+    return null;
+  }
+  const set = new Set<string>();
+  for (const name of allowed) {
+    const trimmed = name.trim();
+    if (trimmed.length > 0) {
+      set.add(trimmed);
+    }
+  }
+  return set.size > 0 ? set : null;
+}
+
+/**
+ * Sanitize a page URL before capture.
+ * Always strips embedded credentials and the URL fragment, and drops all query
+ * parameters by default unless their names are explicitly allowlisted.
+ */
+export function sanitizePageUrl(
+  href: string,
+  options?: SanitizePageUrlOptions,
+): { url: string; route: string } {
   try {
     const parsed = new URL(href);
-    parsed.username = '';
-    parsed.password = '';
-    const route = `${parsed.pathname || '/'}${parsed.search}`;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return {
+        url: 'http://localhost/',
+        route: '/',
+      };
+    }
+
+    const pathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+    const allowlist = normalizeAllowedQueryParams(options?.allowedQueryParams);
+
+    let querySuffix = '';
+    if (allowlist) {
+      const filtered = new URLSearchParams();
+      for (const [key, value] of parsed.searchParams.entries()) {
+        if (allowlist.has(key)) {
+          filtered.append(key, value);
+        }
+      }
+      const serialized = filtered.toString();
+      if (serialized.length > 0) {
+        querySuffix = `?${serialized}`;
+      }
+    }
+
+    const route = `${pathname}${querySuffix}`;
     return {
-      url: parsed.toString(),
-      route: route.startsWith('/') ? route : `/${route}`,
+      url: `${parsed.origin}${route}`,
+      route,
     };
   } catch {
     return {
@@ -61,9 +113,10 @@ export function captureViewport(win: Window, doc: Document): ViewportInfo {
 export function captureElementContext(
   element: Element,
   win: Window = element.ownerDocument.defaultView ?? window,
+  options?: SanitizePageUrlOptions,
 ): NoteContext {
   const doc = element.ownerDocument;
-  const { url, route } = sanitizePageUrl(win.location?.href ?? 'http://localhost/');
+  const { url, route } = sanitizePageUrl(win.location?.href ?? 'http://localhost/', options);
 
   return {
     url,

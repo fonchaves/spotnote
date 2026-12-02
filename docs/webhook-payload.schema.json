@@ -134,14 +134,14 @@
           "minLength": 1,
           "maxLength": 2048,
           "pattern": "^https?://",
-          "description": "Full HTTP(S) page URL with embedded credentials stripped."
+          "description": "Sanitized HTTP(S) page URL. By default includes only origin + pathname (credentials, fragments, and query parameters are stripped unless a query parameter name is explicitly allowlisted by the host)."
         },
         "route": {
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
           "pattern": "^/",
-          "description": "Path and query string (pathname + search)."
+          "description": "Pathname plus any host-allowlisted query parameters (pathname only by default)."
         },
         "selector": {
           "type": "string",

@@ -287,4 +287,41 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     removeBtn.click();
     assert.equal(widget.notes.length, 0);
   });
+
+  it('strips query and fragment by default and supports allowed-query-params allowlisting', async () => {
+    domEnv.restore();
+    domEnv = installHappyDom(
+      'https://beta.example.com/reset?token=secret-reset&tab=security&email=user@example.com#access_token=abc',
+    );
+    domEnv.win.document.body.innerHTML = `<button data-testid="reset-btn">Reset</button>`;
+    const resetBtn = domEnv.win.document.querySelector(
+      '[data-testid="reset-btn"]',
+    ) as unknown as Element | null;
+    assert.ok(resetBtn);
+    mockRect(domEnv.win, resetBtn);
+
+    // Default widget drops query parameters and fragment completely
+    const defaultWidget = await createWidget({ endpoint: '/api/spotnote', locale: 'en' });
+    const defaultNote = defaultWidget.addNoteForElement(resetBtn, 'Check spacing.');
+    assert.equal(defaultNote.context.url, 'https://beta.example.com/reset');
+    assert.equal(defaultNote.context.route, '/reset');
+    defaultWidget.remove();
+
+    // Attribute allowlist retains only listed query param names and drops secrets/fragment
+    const allowlistWidget = await createWidget({
+      endpoint: '/api/spotnote',
+      locale: 'en',
+      'allowed-query-params': 'tab, view',
+    });
+    const attrNote = allowlistWidget.addNoteForElement(resetBtn, 'Tab alignment issue.');
+    assert.equal(attrNote.context.url, 'https://beta.example.com/reset?tab=security');
+    assert.equal(attrNote.context.route, '/reset?tab=security');
+    assert.equal(allowlistWidget.shadowRoot?.querySelectorAll('.sn-pin').length, 1);
+
+    // Property override takes precedence and clears allowlist when set to []
+    allowlistWidget.allowedQueryParams = [];
+    const clearedNote = allowlistWidget.addNoteForElement(resetBtn, 'Without query params.');
+    assert.equal(clearedNote.context.url, 'https://beta.example.com/reset');
+    assert.equal(clearedNote.context.route, '/reset');
+  });
 });

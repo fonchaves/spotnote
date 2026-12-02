@@ -123,6 +123,7 @@ declare module 'react' {
           locale?: 'pt-BR' | 'en';
           position?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
           'storage-key'?: string;
+          'allowed-query-params'?: string;
         },
         HTMLElement
       >;
@@ -170,6 +171,7 @@ Then include `<SpotnoteMount enabled={canUseSpotnote} />` in your root layout (S
 | `locale` | `locale` | `"pt-BR"` | Built-in UI copy locale (`"pt-BR"` or `"en"`). |
 | `position` | `position` | `"bottom-right"` | Dock and panel corner (`bottom-right`, `bottom-left`, `top-right`, `top-left`). |
 | `storage-key` | `storageKey` | `"spotnote:failed-batch"` | `localStorage` key used to retain a batch after a failed send. |
+| `allowed-query-params` | `allowedQueryParams` | `[]` | Comma-separated attribute (or string iterable property) of query parameter names explicitly allowed in captured URLs/routes. Fragments and non-allowlisted query params are always dropped. |
 | `disabled` | `disabled` | `false` | Hides and disables the widget. |
 | — | `labels` | `undefined` | Partial `SpotnoteLabels` override for custom UI copy or error strings. |
 | — | `headers` | `undefined` | Optional `Record<string, string>` or async factory for extra request headers (e.g. CSRF token). |
@@ -185,6 +187,7 @@ Custom DOM events emitted by `<spotnote-widget>` (`bubbles: true, composed: true
 ## Privacy & Masking (LGPD)
 
 - **No screenshots** are taken.
+- **URLs** capture only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless specific query parameter names are explicitly allowlisted via `allowed-query-params`.
 - **Form fields** (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) always have their values masked to `[REDACTED]` and `checked`/`selected` stripped.
 - Mark any sensitive DOM container or element with `data-spotnote-mask`:
 

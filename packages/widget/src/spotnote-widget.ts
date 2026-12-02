@@ -45,10 +45,19 @@ function clamp(value: number, min: number, max: number): number {
 
 export class SpotnoteWidget extends BaseHTMLElement {
   static get observedAttributes(): string[] {
-    return ['endpoint', 'build', 'locale', 'storage-key', 'position', 'disabled'];
+    return [
+      'endpoint',
+      'build',
+      'locale',
+      'storage-key',
+      'position',
+      'disabled',
+      'allowed-query-params',
+    ];
   }
 
   private _labelsOverride?: Partial<SpotnoteLabels>;
+  private _allowedQueryParamsOverride?: string[];
   private _headers?: SpotnoteHeadersProvider;
   private _credentials: RequestCredentials = 'same-origin';
   private _fetchImpl?: typeof fetch;
@@ -169,6 +178,31 @@ export class SpotnoteWidget extends BaseHTMLElement {
   set labels(value: Partial<SpotnoteLabels> | undefined) {
     this._labelsOverride = value;
     this.renderAll();
+  }
+
+  get allowedQueryParams(): readonly string[] {
+    if (this._allowedQueryParamsOverride !== undefined) {
+      return this._allowedQueryParamsOverride;
+    }
+    const attr = this.getAttribute('allowed-query-params');
+    if (!attr) {
+      return [];
+    }
+    return attr
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+  }
+
+  set allowedQueryParams(value: Iterable<string> | undefined) {
+    if (value === undefined) {
+      this._allowedQueryParamsOverride = undefined;
+    } else {
+      this._allowedQueryParamsOverride = Array.from(value, (item) => item.trim()).filter(
+        (item) => item.length > 0,
+      );
+    }
+    this.renderPins();
   }
 
   get headers(): SpotnoteHeadersProvider | undefined {
@@ -300,7 +334,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
       throw new Error('Spotnote text must not be empty.');
     }
     const win = this.getWindow() ?? window;
-    const context = captureElementContext(element, win);
+    const context = captureElementContext(element, win, {
+      allowedQueryParams: this.allowedQueryParams,
+    });
     const note: SpotnoteNote = {
       id: generateNoteId(),
       text: trimmed,
@@ -971,7 +1007,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
       return cached;
     }
     const win = this.getWindow();
-    const currentRoute = sanitizePageUrl(win?.location?.href ?? 'http://localhost/').route;
+    const currentRoute = sanitizePageUrl(win?.location?.href ?? 'http://localhost/', {
+      allowedQueryParams: this.allowedQueryParams,
+    }).route;
     if (note.context.route !== currentRoute) {
       return null;
     }
