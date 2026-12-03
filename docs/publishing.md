@@ -14,7 +14,7 @@ npm requires a package name to already exist on `npmjs.com` before a Trusted Pub
 
 ### 2. Perform the one-time initial publish (bootstrap the package name)
 
-Because npm does not allow pre-registering a Trusted Publisher for a package that does not yet exist on the registry, publish an initial placeholder version once from your local machine as `lfchaves` (2FA prompt will appear during `npm login` / `npm publish`) right before configuring the Trusted Publisher and merging the `v0.3.0` release PR:
+Because npm does not allow pre-registering a Trusted Publisher for a package that does not yet exist on the registry, publish an initial placeholder version once from your local machine as `lfchaves` (npm CLI's 2FA steps open a browser page via `--auth-type=web` during `npm login` / `npm publish`) right before configuring the Trusted Publisher and merging the `v0.3.0` release PR:
 
 ```bash
 # In a temporary empty directory (not your working clone):
@@ -32,13 +32,13 @@ cat <<'EOF' > package.json
 }
 EOF
 
-npm login              # Sign in as lfchaves (2FA)
-npm whoami             # Verify: lfchaves
-npm publish --access public
+npm login --auth-type=web                      # Sign in as lfchaves (opens browser for 2FA)
+npm whoami                                     # Verify: lfchaves
+npm publish --access public --tag placeholder  # npm 11 requires a non-latest tag for prereleases
 cd - && rm -rf /tmp/spotnote-bootstrap
 ```
 
-_(Publishing `0.0.0-placeholder` creates `@fonchaves/spotnote` under the `fonchaves` npm org and lets `release-please`'s `v0.3.0` release PR perform the very first real OIDC publish automatically once merged.)_
+_(Publishing `0.0.0-placeholder` with `--tag placeholder` creates `@fonchaves/spotnote` under the `fonchaves` npm org and lets `release-please`'s `v0.3.0` release PR perform the very first real OIDC publish automatically once merged. Note that a new package may take a few minutes to appear on the public registry—requests may return 404 "being processed" at first.)_
 
 ### 3. Register the GitHub Actions Trusted Publisher on npm
 
@@ -50,13 +50,17 @@ _(Publishing `0.0.0-placeholder` creates `@fonchaves/spotnote` under the `foncha
    - **Environment name:** _(leave blank)_
 3. Click **Save**.
 
-Alternatively, configure the same trust relationship from your terminal with npm CLI `>= 11.5.1` (while logged in as `lfchaves` with 2FA):
+Alternatively, configure the same trust relationship from your terminal with npm CLI `>= 11.5.1` (while logged in as `lfchaves`; 2FA opens a browser page via `--auth-type=web`):
 
 ```bash
 npm trust github @fonchaves/spotnote \
   --file release.yml \
-  --repo fonchaves/spotnote
+  --repo fonchaves/spotnote \
+  --allow-publish \
+  --yes
 ```
+
+`--allow-publish` is required by npm 11 (without it, the trust configuration is refused), and `--yes` skips the interactive confirmation prompt.
 
 > [!IMPORTANT]
 > Complete your first OIDC publish (by merging the `v0.3.0` release PR) within **2 days** of creating the Trusted Publisher configuration on npm; otherwise npm expires an unused Trusted Publisher configuration and it must be re-added.
@@ -67,6 +71,12 @@ After the `v0.3.0` release workflow succeeds via OIDC:
 
 1. Return to `https://www.npmjs.com/package/@fonchaves/spotnote/access`.
 2. Under **Publishing access**, select **Require two-factor authentication and disallow tokens** so only the registered GitHub Actions Trusted Publisher (or an interactive 2FA login by an authorized `fonchaves` org member) can publish new versions.
+3. _(Optional)_ Clean up the bootstrap placeholder dist-tag and deprecate `0.0.0-placeholder`:
+
+```bash
+npm dist-tag rm @fonchaves/spotnote placeholder
+npm deprecate @fonchaves/spotnote@0.0.0-placeholder "Placeholder for trusted publisher setup"
+```
 
 ---
 
