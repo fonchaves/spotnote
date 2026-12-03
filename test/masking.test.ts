@@ -28,26 +28,34 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
       {
         label: 'email',
         input: 'Contact alice.smith+billing@example.com.br',
-        secret: 'alice.smith+billing@example.com.br',
+        expectedHidden: 'alice.smith+billing@example.com.br',
       },
-      { label: 'formatted CPF', input: 'CPF: 123.456.789-00', secret: '123.456.789-00' },
-      { label: 'unformatted CPF', input: 'Doc 12345678900', secret: '12345678900' },
-      { label: 'formatted CNPJ', input: 'CNPJ 12.345.678/0001-99', secret: '12.345.678/0001-99' },
+      { label: 'formatted CPF', input: 'CPF: 123.456.789-00', expectedHidden: '123.456.789-00' },
+      { label: 'unformatted CPF', input: 'Doc 12345678900', expectedHidden: '12345678900' },
+      {
+        label: 'formatted CNPJ',
+        input: 'CNPJ 12.345.678/0001-99',
+        expectedHidden: '12.345.678/0001-99',
+      },
       {
         label: 'alphanumeric CNPJ',
         input: 'CNPJ AB.123.CDE/0001-99',
-        secret: 'AB.123.CDE/0001-99',
+        expectedHidden: 'AB.123.CDE/0001-99',
       },
-      { label: 'unformatted CNPJ', input: '12345678000199', secret: '12345678000199' },
-      { label: 'international phone', input: 'Call +55 11 98765-4321', secret: '98765-4321' },
-      { label: 'paren phone', input: 'Tel: (11) 98765-4321', secret: '98765-4321' },
-      { label: 'area phone', input: '11 98765-4321', secret: '98765-4321' },
-      { label: 'local phone', input: 'Phone 98765-4321', secret: '98765-4321' },
-      { label: 'hyphen card', input: 'Card 4111-1111-1111-1111', secret: '4111' },
-      { label: 'spaced card', input: 'Card 4111 1111 1111 1111', secret: '4111' },
-      { label: 'amex card', input: '3782 822463 10005', secret: '3782' },
-      { label: 'plain 16-digit card', input: '4111111111111111', secret: '4111' },
-      { label: 'dd/mm/yyyy birth date', input: 'Born 01/02/1990', secret: '01/02/1990' },
+      { label: 'unformatted CNPJ', input: '12345678000199', expectedHidden: '12345678000199' },
+      {
+        label: 'international phone',
+        input: 'Call +55 11 98765-4321',
+        expectedHidden: '98765-4321',
+      },
+      { label: 'paren phone', input: 'Tel: (11) 98765-4321', expectedHidden: '98765-4321' },
+      { label: 'area phone', input: '11 98765-4321', expectedHidden: '98765-4321' },
+      { label: 'local phone', input: 'Phone 98765-4321', expectedHidden: '98765-4321' },
+      { label: 'hyphen card', input: 'Card 4111-1111-1111-1111', expectedHidden: '4111' },
+      { label: 'spaced card', input: 'Card 4111 1111 1111 1111', expectedHidden: '4111' },
+      { label: 'amex card', input: '3782 822463 10005', expectedHidden: '3782' },
+      { label: 'plain 16-digit card', input: '4111111111111111', expectedHidden: '4111' },
+      { label: 'dd/mm/yyyy birth date', input: 'Born 01/02/1990', expectedHidden: '01/02/1990' },
     ];
 
     for (const tc of sensitiveCases) {
@@ -62,8 +70,8 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
         `Expected placeholder for ${tc.label}: ${redacted}`,
       );
       assert.ok(
-        !redacted.includes(tc.secret),
-        `Expected secret "${tc.secret}" removed for ${tc.label}: ${redacted}`,
+        !redacted.includes(tc.expectedHidden),
+        `Expected value "${tc.expectedHidden}" removed for ${tc.label}: ${redacted}`,
       );
     }
 

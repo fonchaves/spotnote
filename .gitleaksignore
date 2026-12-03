@@ -1,0 +1,2 @@
+# Synthetic CPF masking test fixture in historical commit (property renamed in follow-up commit).
+0cea49c44530abf73bb6466babb34d69c0537002:test/masking.test.ts:generic-api-key:33
