@@ -1,0 +1,37 @@
+# Changelog
+
+## [0.3.0](https://github.com/fonchaves/spotnote/compare/v0.2.1...v0.3.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* Replaces the separate @fonchaves/spotnote-widget and @fonchaves/spotnote-server GitHub Packages modules with the single public @fonchaves/spotnote package and adds required context.tag structure-first metadata to note payloads.
+
+### Features
+
+* implement spotnote v1 widget, server handler, schema, and docs ([002ebab](https://github.com/fonchaves/spotnote/commit/002ebab859415cdcc6175b495f50db3c45b294b6))
+* redesign spotnote as one self-contained public package ([1c20ecb](https://github.com/fonchaves/spotnote/commit/1c20ecb1793acdff117f0b7f9f46f70857c49ca8))
+
+
+### Bug Fixes
+
+* derive custom mount subpaths, warn on stripped query params, and guard aborted status cleanup ([153dff4](https://github.com/fonchaves/spotnote/commit/153dff4d3228571efca1d1cf0f56e88697391613))
+* document Node.js &gt;=22 requirement in package READMEs ([a63ab1d](https://github.com/fonchaves/spotnote/commit/a63ab1d5279029f61e8eab8877ded9852ee0d757))
+* exclude release-please generated files from biome ([218e6ee](https://github.com/fonchaves/spotnote/commit/218e6eea9dc80d43e2289d336b8b80365ea64273))
+* **server:** use 1-arg Next route types, add typesVersions, and harden webhook/PII handling ([5f018ea](https://github.com/fonchaves/spotnote/commit/5f018ead3f19a584757feec53c6c9cab9d47ed45))
+* **widget:** add htmlExcerpt text budget, dd/mm/yyyy masking, and user-scoped retry storage ([1717f82](https://github.com/fonchaves/spotnote/commit/1717f828f4003b5cea795f9c72ad99549e811503))
+* **widget:** check route before reusing cached anchor and lock note edits while sending ([d20a8f9](https://github.com/fonchaves/spotnote/commit/d20a8f9dcf2d77a66c8ca321fe0d25a8a53fc741))
+* **widget:** clear patch state on disconnect even when third-party wrapper is present ([ee830ad](https://github.com/fonchaves/spotnote/commit/ee830adf1a438b7afa69dca93dfe7e2d8bf87bcc))
+* **widget:** enforce strict attribute allowlist and strip credentials from DOM URLs ([891d001](https://github.com/fonchaves/spotnote/commit/891d0016d48438de2e1f3721597cb804f18739a6))
+* **widget:** preserve unsaved edit draft while sendBatch() is in flight ([fa56253](https://github.com/fonchaves/spotnote/commit/fa56253aca222165a87e146696b57b88db47ca21))
+* **widget:** redact all attributes on masked nodes and allow custom tag registration ([75f3bdc](https://github.com/fonchaves/spotnote/commit/75f3bdca2c6409044a3c3288a29f8b7009fefeb9))
+* **widget:** redact PII in URL paths and &lt;br&gt;-split prose blocks ([a034072](https://github.com/fonchaves/spotnote/commit/a0340726701caf22187591eb0ea5899a85095d84))
+* **widget:** refresh pins and panel on SPA route changes ([9e53dd5](https://github.com/fonchaves/spotnote/commit/9e53dd586154a2101ddb5c913e889583fd894033))
+* **widget:** schedule post-navigation refresh for async SPA route renders ([cf54711](https://github.com/fonchaves/spotnote/commit/cf54711a70836aca09beadb913fda3cc052cd0c5))
+* **widget:** share reference-counted history patch across instances ([2ca399f](https://github.com/fonchaves/spotnote/commit/2ca399f57d8d2b635ef50a23807c36715584de77))
+* **widget:** strip query params and fragments from captured URLs by default ([c8894fd](https://github.com/fonchaves/spotnote/commit/c8894fd20654754bcc1f0e65b13f5875efa66e36))
+
+
+### Continuous Integration
+
+* replace commit-pinned gitleaks ignore with scoped allowlist ([2f03ec4](https://github.com/fonchaves/spotnote/commit/2f03ec411a0dc6e058efeabe4c2fcfde25f238f2))
