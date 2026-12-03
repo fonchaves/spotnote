@@ -66,6 +66,8 @@ export const { GET, POST } = createSpotnote({
 });
 ```
 
+If you mount the route outside `/api/spotnote` (for example, `app/api/feedback/[...path]/route.ts`), pass the same `basePath` to both `createSpotnote({ basePath: '/api/feedback', ... })` and `<Spotnote basePath="/api/feedback" />`. Likewise, if you allowlist query parameter names via `<Spotnote allowedQueryParams={['tab']} />`, pass the same `allowedQueryParams` to `createSpotnote({ allowedQueryParams: ['tab'], ... })` so the server preserves them during defense-in-depth sanitization.
+
 ### Environment variables
 
 Keep webhook and database variables **server-only** (never prefix them with `NEXT_PUBLIC_`):
@@ -175,7 +177,7 @@ When `base-path` is set (without `endpoint`), `<spotnote-widget>` checks `GET <b
 
 - **No screenshots** are taken.
 - **Structure first:** Captures `tag`, `role`, `ariaLabel`, `testId`, `route`, `url`, `selector`, `domPath`, `boundingBox`, `viewport`, and `build`.
-- **URL sanitization:** Captures only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless explicitly allowlisted by name via `allowedQueryParams` / `allowed-query-params`.
+- **URL sanitization:** Captures only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless explicitly allowlisted by name on **both** the client (`allowedQueryParams` / `allowed-query-params`) and the server (`createSpotnote({ allowedQueryParams })` / `createSpotnoteServer({ allowedQueryParams })`).
 - **Automatic PII & free-text protection:**
   - Native form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) and ARIA form roles never emit values or value-bearing ARIA attributes.
   - Email addresses, CPFs, CNPJs, phone numbers, `dd/mm/yyyy` dates, and payment card-like digit sequences are redacted with `[REDACTED]` by default in captured text, HTML excerpts, URLs, and selectors/DOM paths — and re-sanitized server-side before forwarding to the webhook.

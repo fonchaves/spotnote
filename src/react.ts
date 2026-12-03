@@ -25,7 +25,11 @@ export interface SpotnoteProps {
   position?: SpotnoteWidgetPosition;
   /** `localStorage` key prefix used to retain a batch after a failed send. */
   storageKey?: string;
-  /** Query parameter names explicitly allowlisted in captured URLs/routes. */
+  /**
+   * Query parameter names explicitly allowlisted in captured URLs/routes.
+   * Pass the same names to `createSpotnote({ allowedQueryParams })` (or `createSpotnoteServer`)
+   * so the server preserves them during defense-in-depth sanitization.
+   */
   allowedQueryParams?: readonly string[];
   /** Partial UI copy override. */
   labels?: Partial<SpotnoteLabels>;
@@ -115,7 +119,10 @@ export function Spotnote({
         }
 
         const data = (await response.json()) as { enabled?: unknown; subject?: unknown };
-        if (!active || controller.signal.aborted || data?.enabled !== true) {
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+        if (data?.enabled !== true) {
           clearScopedFailedBatches(baseStorageKey);
           setStatus({ enabled: false });
           return;

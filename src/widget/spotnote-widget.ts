@@ -475,7 +475,10 @@ export class SpotnoteWidget extends BaseHTMLElement {
 
       if (response.ok) {
         const data = (await response.json()) as { enabled?: unknown; subject?: unknown };
-        if (!controller.signal.aborted && this.isConnected && data?.enabled === true) {
+        if (controller.signal.aborted || !this.isConnected) {
+          return;
+        }
+        if (data?.enabled === true) {
           this._userSubject =
             typeof data.subject === 'string' && data.subject.trim()
               ? data.subject.trim()
@@ -485,9 +488,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
           return;
         }
         // User is signed out or disabled: clear stored failed batches so they cannot leak across users.
-        if (!controller.signal.aborted && this.isConnected) {
-          clearScopedFailedBatches(this.storageKey, this.getStorage());
-        }
+        clearScopedFailedBatches(this.storageKey, this.getStorage());
       } else if (response.status === 401 || response.status === 403) {
         clearScopedFailedBatches(this.storageKey, this.getStorage());
       }

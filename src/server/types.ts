@@ -148,9 +148,18 @@ export interface SpotnoteServerOptions {
   webhookTimeoutMs?: number;
   /** SQLite file path. Defaults to `process.env.SPOTNOTE_DB_PATH`; warns and uses `:memory:` if unset. */
   dbPath?: string;
-  /** Base route prefix where this handler is mounted. Defaults to `'/api/spotnote'`. */
+  /**
+   * Base route prefix where this handler is mounted. Defaults to `'/api/spotnote'`.
+   * If you mount the route outside `/api/spotnote`, pass the same `basePath` to both
+   * `createSpotnote({ basePath })` / `createSpotnoteServer({ basePath })` and `<Spotnote basePath="..." />`.
+   */
   basePath?: string;
-  /** Query parameter names explicitly allowed to survive server-side URL/route sanitization. */
+  /**
+   * Query parameter names explicitly allowed to survive server-side URL/route sanitization.
+   * Must also be set here whenever `<Spotnote allowedQueryParams={[...]} />` or
+   * `<spotnote-widget allowed-query-params="...">` allowlists query parameters on the client,
+   * otherwise the server strips them before forwarding to the webhook.
+   */
   allowedQueryParams?: readonly string[];
   rateLimit?: SpotnoteRateLimitConfig;
   limits?: Partial<ValidationLimits>;

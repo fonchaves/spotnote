@@ -747,9 +747,11 @@ describe('createSpotnoteServer & createSpotnote', () => {
     );
   });
 
-  it('sanitizes url/route query and fragment and redacts PII server-side before forwarding to webhook', async () => {
+  it('sanitizes url/route query and fragment, warns once on stripped query, and redacts PII server-side', async () => {
+    const warnings: string[] = [];
     const { server, capturedCalls } = createTestServer({
       getUser: () => ADMIN_USER,
+      onWarn: (msg) => warnings.push(msg),
     });
     await enableEmailViaAdmin(server, ADMIN_USER.email);
 
@@ -765,6 +767,12 @@ describe('createSpotnoteServer & createSpotnote', () => {
 
     const res = await server.handler(makeNotesRequest(dirtyBatch));
     assert.equal(res.status, 202);
+    // Second submission with query params must not emit a duplicate warning
+    const resAgain = await server.handler(makeNotesRequest(dirtyBatch));
+    assert.equal(resAgain.status, 202);
+    assert.equal(warnings.length, 1, 'Expected one-time warning for stripped query params');
+    assert.ok(warnings[0]?.includes('allowedQueryParams'));
+    assert.ok(!warnings[0]?.includes('secret-123'), 'Warning must never leak query values');
     const forwarded = capturedCalls[0]?.payload.notes[0]?.context;
     assert.ok(forwarded);
     assert.equal(forwarded.url, 'https://beta.my-app.example/users/[REDACTED]');
@@ -899,6 +907,34 @@ describe('createSpotnoteServer & createSpotnote', () => {
       assert.equal(unknownRes.status, 404);
     } finally {
       nextRoute.close();
+    }
+
+    // Even when basePath is omitted, known trailing Spotnote subpaths derive cleanly under custom mounts
+    const autoDerivedRoute = createSpotnote({
+      project: 'my-app',
+      dbPath,
+      webhookUrl: 'https://orca.internal.example/webhooks/my-app',
+      getUser: () => ADMIN_USER,
+      fetch: async () => new Response(JSON.stringify({ ok: true }), { status: 202 }),
+    });
+    try {
+      const autoStatus = await autoDerivedRoute.GET(
+        new Request('https://beta.my-app.example/api/feedback/status'),
+      );
+      assert.equal(autoStatus.status, 200);
+      assert.equal(((await autoStatus.json()) as { enabled: boolean }).enabled, true);
+
+      const autoCss = await autoDerivedRoute.GET(
+        new Request('https://beta.my-app.example/api/feedback/admin/styles.css'),
+      );
+      assert.equal(autoCss.status, 200);
+
+      const autoUnknown = await autoDerivedRoute.GET(
+        new Request('https://beta.my-app.example/api/feedback/unknown'),
+      );
+      assert.equal(autoUnknown.status, 404);
+    } finally {
+      autoDerivedRoute.close();
     }
   });
 });

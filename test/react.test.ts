@@ -172,4 +172,42 @@ describe('<Spotnote /> React component', () => {
     assert.equal(calls, 0);
     assert.equal(container.innerHTML, '');
   });
+
+  it('does not clear stored failed batches when the status effect is aborted mid-flight', async () => {
+    const storedValue = JSON.stringify({ stale: false, keep: true });
+    domEnv.win.localStorage.setItem('spotnote:failed-batch:user_a_hash', storedValue);
+
+    let resolveJson!: (value: unknown) => void;
+    const jsonPromise = new Promise((resolve) => {
+      resolveJson = resolve;
+    });
+
+    const mockFetch: typeof fetch = async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: () => jsonPromise,
+      }) as unknown as Response;
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Spotnote, { fetchImpl: mockFetch }));
+    });
+
+    // Unmount before response.json() resolves, aborting the effect
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+
+    // Resolve the stale response with { enabled: false } after unmount/abort
+    resolveJson({ enabled: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(
+      domEnv.win.localStorage.getItem('spotnote:failed-batch:user_a_hash'),
+      storedValue,
+      'Aborted/inactive effect must not clear persisted failed batch',
+    );
+  });
 });

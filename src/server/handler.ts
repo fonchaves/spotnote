@@ -195,9 +195,17 @@ function normalizeBasePath(basePath?: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
+const KNOWN_TRAILING_SUBPATHS: readonly string[][] = [
+  ['admin', 'styles.css'],
+  ['status'],
+  ['notes'],
+  ['admin'],
+];
+
 function resolveSubpathSegments(
   request: Request,
   basePath: string,
+  hasExplicitBasePath: boolean,
   subpathOverride?: string[],
 ): string[] {
   if (subpathOverride !== undefined) {
@@ -214,16 +222,38 @@ function resolveSubpathSegments(
   const cleanPathname = pathname.replace(/\/+$/, '');
   const cleanBase = basePath.replace(/\/+$/, '');
 
-  let relative = cleanPathname;
   if (cleanBase && (cleanPathname === cleanBase || cleanPathname.startsWith(`${cleanBase}/`))) {
-    relative = cleanPathname.slice(cleanBase.length);
+    const relative = cleanPathname.slice(cleanBase.length);
+    return relative
+      .replace(/^\/+/, '')
+      .split('/')
+      .map((segment) => segment.trim())
+      .filter(Boolean);
   }
 
-  return relative
+  const allSegments = cleanPathname
     .replace(/^\/+/, '')
     .split('/')
     .map((segment) => segment.trim())
     .filter(Boolean);
+
+  // When basePath was not explicitly configured, derive the Spotnote subpath from
+  // known trailing route segments so custom mount prefixes (e.g. /api/feedback/[...path])
+  // still work out of the box.
+  if (!hasExplicitBasePath) {
+    for (const candidate of KNOWN_TRAILING_SUBPATHS) {
+      if (allSegments.length < candidate.length) {
+        continue;
+      }
+      const tail = allSegments.slice(-candidate.length);
+      const matches = candidate.every((seg, idx) => tail[idx]?.toLowerCase() === seg);
+      if (matches) {
+        return tail;
+      }
+    }
+  }
+
+  return allSegments;
 }
 
 function resolveAdminPath(request: Request, basePath: string): string {
@@ -252,44 +282,62 @@ function normalizeAllowedQueryParams(allowed?: readonly string[]): Set<string> |
   return set.size > 0 ? set : null;
 }
 
-function filterSearchParams(searchParams: URLSearchParams, allowlist: Set<string> | null): string {
+function filterSearchParams(
+  searchParams: URLSearchParams,
+  allowlist: Set<string> | null,
+): { query: string; strippedAny: boolean } {
+  let strippedAny = false;
   if (!allowlist) {
-    return '';
+    for (const _ of searchParams.entries()) {
+      strippedAny = true;
+      break;
+    }
+    return { query: '', strippedAny };
   }
   const filtered = new URLSearchParams();
   for (const [key, value] of searchParams.entries()) {
     if (allowlist.has(key)) {
       filtered.append(key, redactSensitivePatterns(value));
+    } else {
+      strippedAny = true;
     }
   }
   const serialized = filtered.toString();
-  return serialized ? `?${serialized}` : '';
+  return { query: serialized ? `?${serialized}` : '', strippedAny };
 }
 
-function sanitizeServerUrl(rawUrl: string, allowlist: Set<string> | null): string {
+function sanitizeServerUrl(
+  rawUrl: string,
+  allowlist: Set<string> | null,
+): { value: string; strippedQuery: boolean } {
   const parsed = new URL(rawUrl);
   const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
   const pathname = redactSensitivePatterns(rawPathname);
-  const query = filterSearchParams(parsed.searchParams, allowlist);
-  return `${parsed.origin}${pathname}${query}`;
+  const { query, strippedAny } = filterSearchParams(parsed.searchParams, allowlist);
+  return { value: `${parsed.origin}${pathname}${query}`, strippedQuery: strippedAny };
 }
 
-function sanitizeServerRoute(rawRoute: string, allowlist: Set<string> | null): string {
+function sanitizeServerRoute(
+  rawRoute: string,
+  allowlist: Set<string> | null,
+): { value: string; strippedQuery: boolean } {
   const parsed = new URL(rawRoute, 'https://spotnote.invalid');
   const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
   const pathname = redactSensitivePatterns(rawPathname);
-  const query = filterSearchParams(parsed.searchParams, allowlist);
-  return `${pathname}${query}`;
+  const { query, strippedAny } = filterSearchParams(parsed.searchParams, allowlist);
+  return { value: `${pathname}${query}`, strippedQuery: strippedAny };
 }
 
 function sanitizeNoteContextForWebhook(
   context: NoteContext,
   allowlist: Set<string> | null,
-): NoteContext {
+): { context: NoteContext; strippedQuery: boolean } {
+  const sanitizedUrl = sanitizeServerUrl(context.url, allowlist);
+  const sanitizedRoute = sanitizeServerRoute(context.route, allowlist);
   const sanitized: NoteContext = {
     ...context,
-    url: sanitizeServerUrl(context.url, allowlist),
-    route: sanitizeServerRoute(context.route, allowlist),
+    url: sanitizedUrl.value,
+    route: sanitizedRoute.value,
     selector: redactSensitivePatterns(context.selector),
     domPath: redactSensitivePatterns(context.domPath),
     elementText: redactSensitivePatterns(context.elementText),
@@ -301,17 +349,28 @@ function sanitizeNoteContextForWebhook(
   if (sanitized.testId !== undefined) {
     sanitized.testId = redactSensitivePatterns(sanitized.testId);
   }
-  return sanitized;
+  return {
+    context: sanitized,
+    strippedQuery: sanitizedUrl.strippedQuery || sanitizedRoute.strippedQuery,
+  };
 }
 
 function sanitizeNotesForWebhook(
   notes: readonly SpotnoteNote[],
   allowlist: Set<string> | null,
-): SpotnoteNote[] {
-  return notes.map((note) => ({
-    ...note,
-    context: sanitizeNoteContextForWebhook(note.context, allowlist),
-  }));
+): { notes: SpotnoteNote[]; strippedQuery: boolean } {
+  let strippedQuery = false;
+  const sanitizedNotes = notes.map((note) => {
+    const result = sanitizeNoteContextForWebhook(note.context, allowlist);
+    if (result.strippedQuery) {
+      strippedQuery = true;
+    }
+    return {
+      ...note,
+      context: result.context,
+    };
+  });
+  return { notes: sanitizedNotes, strippedQuery };
 }
 
 function computeUserSubject(secret: string, project: string, userId: string): string {
@@ -398,6 +457,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     throw new Error('Spotnote webhookTimeoutMs must be a positive integer.');
   }
 
+  const hasExplicitBasePath = Boolean(options.basePath?.trim());
   const basePath = normalizeBasePath(options.basePath);
   const allowedQueryParams = normalizeAllowedQueryParams(options.allowedQueryParams);
   const rateLimitStore = options.rateLimit?.store ?? new MemoryRateLimitStore();
@@ -405,8 +465,10 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
   const now = options.now ?? (() => Date.now());
   const generateBatchId = options.generateBatchId ?? (() => randomUUID());
   const onError = options.onError ?? defaultOnError;
+  const onWarn = options.onWarn ?? ((message: string) => console.warn(message));
 
   let storeInstance: SpotnoteStore | null = null;
+  let warnedAboutStrippedQuery = false;
 
   function getStore(): SpotnoteStore {
     if (!storeInstance) {
@@ -638,7 +700,14 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     // Defense-in-depth: strip non-allowlisted query/fragment and redact PII server-side
     // so LGPD guarantees hold even if a non-widget client submits directly to /notes.
-    const sanitizedNotes = sanitizeNotesForWebhook(validation.data.notes, allowedQueryParams);
+    const sanitizedResult = sanitizeNotesForWebhook(validation.data.notes, allowedQueryParams);
+    const sanitizedNotes = sanitizedResult.notes;
+    if (sanitizedResult.strippedQuery && !warnedAboutStrippedQuery) {
+      warnedAboutStrippedQuery = true;
+      onWarn(
+        '[spotnote] Stripped non-allowlisted query parameters from submitted note url/route. If you allowlisted query params on <Spotnote /> or <spotnote-widget>, pass the same allowedQueryParams to createSpotnote() / createSpotnoteServer().',
+      );
+    }
 
     const webhookPayload: SpotnoteWebhookPayload = {
       schemaVersion: SPOTNOTE_SCHEMA_VERSION,
@@ -863,7 +932,12 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       return errorResponse(500, 'INTERNAL_ERROR', 'Spotnote project is not configured.');
     }
 
-    const segments = resolveSubpathSegments(request, basePath, subpathOverride);
+    const segments = resolveSubpathSegments(
+      request,
+      basePath,
+      hasExplicitBasePath,
+      subpathOverride,
+    );
     const first = segments[0]?.toLowerCase();
 
     if (first === 'status' && segments.length === 1) {
