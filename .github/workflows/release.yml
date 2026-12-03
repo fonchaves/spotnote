@@ -64,6 +64,7 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
 
       - name: Scan full repository tree and packed tarball for secrets
@@ -73,10 +74,10 @@ jobs:
           TARBALL_DIR="$(mktemp -d)"
           trap 'rm -rf "$REPO_DIR" "$PACK_DIR" "$TARBALL_DIR"' EXIT
           git archive HEAD | tar -x -C "$REPO_DIR"
-          gitleaks detect --no-git --source "$REPO_DIR" --redact --exit-code 1
+          gitleaks detect --no-git --source "$REPO_DIR" --config .gitleaks.toml --redact --exit-code 1
           TARBALL="$(npm pack --pack-destination "$PACK_DIR" | tail -n 1)"
           tar -xzf "$PACK_DIR/$TARBALL" -C "$TARBALL_DIR"
-          gitleaks detect --no-git --source "$TARBALL_DIR" --redact --exit-code 1
+          gitleaks detect --no-git --source "$TARBALL_DIR" --config .gitleaks.toml --redact --exit-code 1
 
       - name: Publish @fonchaves/spotnote to npmjs.com via OIDC
         run: npm publish --access public

@@ -1,0 +1,13 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic CPF test fixture in historical commits of test/masking.test.ts"
+condition = "AND"
+paths = [
+  '''^test/masking\.test\.ts$''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^123\.456\.789-00$''',
+]
