@@ -2,8 +2,18 @@
 
 export { Spotnote, type SpotnoteProps } from './react.js';
 export {
+  ALLOWED_STATE_ATTRIBUTES,
+  DEFAULT_HOST_CONTEXT_LIMITS,
+  type HostContextLimits,
+  sanitizeHostContext,
+} from './shared/context.js';
+export {
+  type CaptureElementContextOptions,
   captureBoundingBox,
+  captureDocumentEnvironment,
   captureElementContext,
+  captureElementState,
+  captureHostContext,
   captureViewport,
   type SanitizePageUrlOptions,
   sanitizePageUrl,
@@ -56,14 +66,21 @@ export {
 } from './widget/storage.js';
 export {
   type BoundingBox,
+  type ColorSchemePreference,
+  type DocumentEnvironment,
+  type ElementStateEntry,
   type NoteAnchor,
   type NoteAnchorKind,
   type NoteContext,
   type PersistedFailedBatch,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
+  type SpotnoteContextProvider,
   type SpotnoteErrorCode,
   type SpotnoteHeadersProvider,
+  type SpotnoteHostContext,
+  type SpotnoteJsonPrimitive,
+  type SpotnoteJsonValue,
   type SpotnoteLabels,
   type SpotnoteLocale,
   type SpotnoteNote,

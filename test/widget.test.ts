@@ -1170,4 +1170,75 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       texts,
     );
   });
+
+  it('supports optional getContext() property (including pre-upgrade) and restores persisted v1 failed batches', async () => {
+    domEnv.win.document.body.innerHTML = `<button id="plan-btn">Upgrade</button>`;
+    const planBtn = domEnv.win.document.getElementById('plan-btn') as unknown as Element | null;
+    assert.ok(planBtn);
+    mockRect(domEnv.win, planBtn);
+
+    const mod = (await import(
+      `../src/widget/spotnote-widget.js?t=getcontext-${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/widget/spotnote-widget.js');
+    const tagName = `spotnote-widget-ctx-${Math.random().toString(36).slice(2, 8)}`;
+
+    // Set getContext before customElements.define() to test property upgrade
+    const rawEl = domEnv.win.document.createElement(tagName);
+    rawEl.setAttribute('endpoint', '/api/spotnote/notes');
+    (rawEl as unknown as { getContext?: () => Record<string, unknown> }).getContext = () => ({
+      plan: 'pro',
+      flags: { ribbon: true },
+    });
+    domEnv.win.document.body.appendChild(rawEl);
+    mod.registerSpotnoteWidget(tagName);
+
+    const widget = rawEl as unknown as SpotnoteWidget;
+    const note = widget.addNoteForElement(planBtn, 'Check upgrade button');
+    assert.deepEqual(note.context.hostContext, {
+      plan: 'pro',
+      flags: { ribbon: true },
+    });
+    rawEl.remove();
+
+    // Without getContext, hostContext is omitted
+    const plainWidget = await createWidget({ endpoint: '/api/spotnote/notes', locale: 'en' });
+    const plainNote = plainWidget.addNoteForElement(planBtn, 'No host context');
+    assert.equal(plainNote.context.hostContext, undefined);
+    plainWidget.remove();
+
+    // Persisted v1 failed batch still restores cleanly on a v2 widget
+    const storageKey = 'spotnote:test-v1-restore';
+    domEnv.win.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        failedAt: '2026-12-03T00:00:00.000Z',
+        notes: [
+          {
+            id: 'legacy-1',
+            text: 'Legacy v1 note',
+            capturedAt: '2026-12-03T00:00:00.000Z',
+            context: {
+              tag: 'button',
+              url: 'https://beta.example.com/dashboard',
+              route: '/dashboard',
+              selector: '#plan-btn',
+              domPath: 'html > body > button#plan-btn',
+              elementText: 'Upgrade',
+              htmlExcerpt: '<button id="plan-btn">Upgrade</button>',
+              boundingBox: { x: 0, y: 0, width: 100, height: 32 },
+              viewport: { width: 1280, height: 800 },
+            },
+          },
+        ],
+      }),
+    );
+    const restored = await createWidget({
+      endpoint: '/api/spotnote/notes',
+      'storage-key': storageKey,
+      locale: 'en',
+    });
+    assert.equal(restored.notes.length, 1);
+    assert.equal(restored.notes[0]?.text, 'Legacy v1 note');
+  });
 });

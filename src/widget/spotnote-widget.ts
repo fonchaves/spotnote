@@ -13,6 +13,7 @@ import { WIDGET_STYLES } from './styles.js';
 import {
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
+  type SpotnoteContextProvider,
   type SpotnoteErrorCode,
   type SpotnoteHeadersProvider,
   type SpotnoteLabels,
@@ -180,6 +181,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
 
   private _labelsOverride?: Partial<SpotnoteLabels>;
   private _allowedQueryParamsOverride?: string[];
+  private _getContext?: SpotnoteContextProvider;
   private _headers?: SpotnoteHeadersProvider;
   private _credentials: RequestCredentials = 'same-origin';
   private _fetchImpl?: typeof fetch;
@@ -389,6 +391,14 @@ export class SpotnoteWidget extends BaseHTMLElement {
     this.renderPins();
   }
 
+  get getContext(): SpotnoteContextProvider | undefined {
+    return this._getContext;
+  }
+
+  set getContext(value: SpotnoteContextProvider | undefined) {
+    this._getContext = value;
+  }
+
   get headers(): SpotnoteHeadersProvider | undefined {
     return this._headers;
   }
@@ -442,6 +452,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     this._upgrading = true;
     try {
       this.upgradeProperty('storage');
+      this.upgradeProperty('getContext');
       this.upgradeProperty('headers');
       this.upgradeProperty('credentials');
       this.upgradeProperty('fetchImpl');
@@ -700,6 +711,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     const win = this.getWindow() ?? window;
     const context = captureElementContext(element, win, {
       allowedQueryParams: this.allowedQueryParams,
+      getContext: this._getContext,
     });
     const note: SpotnoteNote = {
       id: generateNoteId(),

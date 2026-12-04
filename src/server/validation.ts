@@ -1,9 +1,21 @@
 import {
+  ALLOWED_STATE_ATTRIBUTES,
+  COLOR_SCHEMES,
+  DEFAULT_HOST_CONTEXT_LIMITS,
+  HTML_DATA_ATTRIBUTE_PATTERN,
+  utf8ByteLength,
+} from '../shared/context.js';
+import {
   type BoundingBox,
+  type ColorSchemePreference,
+  type DocumentEnvironment,
+  type ElementStateEntry,
   type NoteAnchor,
   type NoteAnchorKind,
   type NoteContext,
   type SpotnoteBatchRequest,
+  type SpotnoteHostContext,
+  type SpotnoteJsonValue,
   type SpotnoteNote,
   type SpotnoteSchemaVersion,
   SUPPORTED_SCHEMA_VERSIONS,
@@ -30,6 +42,20 @@ export const DEFAULT_VALIDATION_LIMITS: ValidationLimits = {
   maxIdLength: 64,
   maxAnchorValueLength: 128,
   maxAnchorDistance: 200,
+  maxLangLength: 32,
+  maxHtmlClassLength: 256,
+  maxHtmlDataEntries: 16,
+  maxHtmlDataKeyLength: 64,
+  maxHtmlDataValueLength: 64,
+  maxStateEntries: 10,
+  maxStateAttrsPerEntry: 16,
+  maxStateValueLength: 64,
+  maxHostContextBytes: DEFAULT_HOST_CONTEXT_LIMITS.maxBytes,
+  maxHostContextDepth: DEFAULT_HOST_CONTEXT_LIMITS.maxDepth,
+  maxHostContextKeys: DEFAULT_HOST_CONTEXT_LIMITS.maxKeys,
+  maxHostContextKeyLength: DEFAULT_HOST_CONTEXT_LIMITS.maxKeyLength,
+  maxHostContextStringLength: DEFAULT_HOST_CONTEXT_LIMITS.maxStringLength,
+  maxHostContextArrayLength: DEFAULT_HOST_CONTEXT_LIMITS.maxArrayLength,
 };
 
 const MAX_VALIDATION_ISSUES = 20;
@@ -55,9 +81,17 @@ const V1_CONTEXT_KEYS = new Set([
   'boundingBox',
   'viewport',
 ]);
-const V2_CONTEXT_KEYS = new Set([...V1_CONTEXT_KEYS, 'anchor']);
+const V2_CONTEXT_KEYS = new Set([
+  ...V1_CONTEXT_KEYS,
+  'anchor',
+  'environment',
+  'state',
+  'hostContext',
+]);
 const ANCHOR_KEYS = new Set(['kind', 'tag', 'value', 'selector', 'distance']);
 const ANCHOR_KINDS = new Set<NoteAnchorKind>(['testId', 'id', 'ariaLabel', 'heading']);
+const ENVIRONMENT_KEYS = new Set(['lang', 'colorScheme', 'htmlClass', 'htmlData']);
+const STATE_ENTRY_KEYS = new Set(['tag', 'distance', 'role', 'attributes']);
 const BOUNDING_BOX_KEYS = new Set(['x', 'y', 'width', 'height']);
 const VIEWPORT_KEYS = new Set(['width', 'height', 'scrollX', 'scrollY', 'devicePixelRatio']);
 
@@ -356,6 +390,467 @@ function validateAnchor(
   return anchor;
 }
 
+function validateEnvironment(
+  value: unknown,
+  path: string,
+  limits: ValidationLimits,
+  issues: ValidationIssue[],
+): DocumentEnvironment | undefined | null {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(value)) {
+    pushIssue(issues, path, 'Must be an object.');
+    return null;
+  }
+  checkAllowedKeys(value, ENVIRONMENT_KEYS, path, issues);
+
+  let valid = true;
+  const lang = validateOptionalString(value.lang, `${path}.lang`, limits.maxLangLength, issues);
+  if (lang === null) {
+    valid = false;
+  }
+
+  let colorScheme: ColorSchemePreference | undefined;
+  if (value.colorScheme !== undefined) {
+    if (
+      typeof value.colorScheme !== 'string' ||
+      !COLOR_SCHEMES.has(value.colorScheme as ColorSchemePreference)
+    ) {
+      pushIssue(
+        issues,
+        `${path}.colorScheme`,
+        'Must be one of "light", "dark", or "no-preference".',
+      );
+      valid = false;
+    } else {
+      colorScheme = value.colorScheme as ColorSchemePreference;
+    }
+  }
+
+  const htmlClass = validateOptionalString(
+    value.htmlClass,
+    `${path}.htmlClass`,
+    limits.maxHtmlClassLength,
+    issues,
+  );
+  if (htmlClass === null) {
+    valid = false;
+  }
+
+  let htmlData: Record<string, string> | undefined;
+  if (value.htmlData !== undefined) {
+    const dataPath = `${path}.htmlData`;
+    if (!isPlainObject(value.htmlData)) {
+      pushIssue(issues, dataPath, 'Must be an object.');
+      valid = false;
+    } else {
+      const keys = Object.keys(value.htmlData);
+      if (keys.length === 0) {
+        pushIssue(issues, dataPath, 'Must contain at least 1 data-* attribute.');
+        valid = false;
+      } else if (keys.length > limits.maxHtmlDataEntries) {
+        pushIssue(
+          issues,
+          dataPath,
+          `Must contain at most ${limits.maxHtmlDataEntries} data-* attributes.`,
+        );
+        valid = false;
+      }
+      const validatedData: Record<string, string> = {};
+      for (const key of keys.slice(0, limits.maxHtmlDataEntries)) {
+        if (
+          FORBIDDEN_KEYS.has(key) ||
+          !HTML_DATA_ATTRIBUTE_PATTERN.test(key) ||
+          key === 'data-spotnote-mask' ||
+          key.startsWith('data-spotnote-') ||
+          key.length > limits.maxHtmlDataKeyLength
+        ) {
+          pushIssue(
+            issues,
+            `${dataPath}.${key}`,
+            'Must be a valid lowercase data-* attribute name.',
+          );
+          valid = false;
+          continue;
+        }
+        const val = validateBoundedString(
+          value.htmlData[key],
+          `${dataPath}.${key}`,
+          { maxLength: limits.maxHtmlDataValueLength, allowEmpty: true, trim: true },
+          issues,
+        );
+        if (val === null) {
+          valid = false;
+        } else {
+          validatedData[key] = val;
+        }
+      }
+      if (Object.keys(validatedData).length > 0) {
+        htmlData = validatedData;
+      }
+    }
+  }
+
+  if (!valid || lang === null || htmlClass === null) {
+    return null;
+  }
+
+  const env: DocumentEnvironment = {};
+  if (lang !== undefined) {
+    env.lang = lang;
+  }
+  if (colorScheme !== undefined) {
+    env.colorScheme = colorScheme;
+  }
+  if (htmlClass !== undefined) {
+    env.htmlClass = htmlClass;
+  }
+  if (htmlData !== undefined) {
+    env.htmlData = htmlData;
+  }
+
+  if (Object.keys(env).length === 0) {
+    pushIssue(issues, path, 'Must contain at least one environment property.');
+    return null;
+  }
+
+  return env;
+}
+
+function validateState(
+  value: unknown,
+  path: string,
+  limits: ValidationLimits,
+  issues: ValidationIssue[],
+): ElementStateEntry[] | undefined | null {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    pushIssue(issues, path, 'Must be an array.');
+    return null;
+  }
+  if (value.length === 0) {
+    pushIssue(issues, path, 'Must contain at least 1 state entry when provided.');
+    return null;
+  }
+  if (value.length > limits.maxStateEntries) {
+    pushIssue(issues, path, `Must contain at most ${limits.maxStateEntries} state entries.`);
+    return null;
+  }
+
+  const entries: ElementStateEntry[] = [];
+  let valid = true;
+
+  for (let i = 0; i < value.length; i += 1) {
+    const entryPath = `${path}[${i}]`;
+    const item = value[i];
+    if (!isPlainObject(item)) {
+      pushIssue(issues, entryPath, 'Must be an object.');
+      valid = false;
+      continue;
+    }
+    checkAllowedKeys(item, STATE_ENTRY_KEYS, entryPath, issues);
+
+    const rawTag = validateBoundedString(
+      item.tag,
+      `${entryPath}.tag`,
+      { maxLength: limits.maxTagLength, trim: true },
+      issues,
+    );
+    const tag = rawTag !== null ? rawTag.toLowerCase() : null;
+    if (tag !== null && !TAG_PATTERN.test(tag)) {
+      pushIssue(issues, `${entryPath}.tag`, 'Must be a valid lowercase HTML tag name.');
+      valid = false;
+    }
+
+    const rawDistance = item.distance;
+    if (
+      typeof rawDistance !== 'number' ||
+      !Number.isInteger(rawDistance) ||
+      rawDistance < 0 ||
+      rawDistance > limits.maxAnchorDistance
+    ) {
+      pushIssue(
+        issues,
+        `${entryPath}.distance`,
+        `Must be an integer between 0 and ${limits.maxAnchorDistance}.`,
+      );
+      valid = false;
+    }
+
+    const role = validateOptionalString(
+      item.role,
+      `${entryPath}.role`,
+      limits.maxRoleLength,
+      issues,
+    );
+    if (role === null) {
+      valid = false;
+    }
+
+    const attrsPath = `${entryPath}.attributes`;
+    let attributes: Record<string, string> | null = null;
+    if (!isPlainObject(item.attributes)) {
+      pushIssue(issues, attrsPath, 'Must be an object.');
+      valid = false;
+    } else {
+      const attrKeys = Object.keys(item.attributes);
+      if (attrKeys.length === 0) {
+        pushIssue(issues, attrsPath, 'Must contain at least 1 allowlisted state attribute.');
+        valid = false;
+      } else if (attrKeys.length > limits.maxStateAttrsPerEntry) {
+        pushIssue(
+          issues,
+          attrsPath,
+          `Must contain at most ${limits.maxStateAttrsPerEntry} state attributes.`,
+        );
+        valid = false;
+      }
+      const validatedAttrs: Record<string, string> = {};
+      for (const attrKey of attrKeys.slice(0, limits.maxStateAttrsPerEntry)) {
+        if (FORBIDDEN_KEYS.has(attrKey) || !ALLOWED_STATE_ATTRIBUTES.has(attrKey)) {
+          pushIssue(issues, `${attrsPath}.${attrKey}`, 'State attribute is not allowlisted.');
+          valid = false;
+          continue;
+        }
+        const attrVal = validateBoundedString(
+          item.attributes[attrKey],
+          `${attrsPath}.${attrKey}`,
+          { maxLength: limits.maxStateValueLength, trim: true },
+          issues,
+        );
+        if (attrVal === null) {
+          valid = false;
+        } else {
+          validatedAttrs[attrKey] = attrVal;
+        }
+      }
+      if (Object.keys(validatedAttrs).length > 0) {
+        attributes = validatedAttrs;
+      }
+    }
+
+    if (
+      tag === null ||
+      !TAG_PATTERN.test(tag) ||
+      typeof rawDistance !== 'number' ||
+      !Number.isInteger(rawDistance) ||
+      rawDistance < 0 ||
+      rawDistance > limits.maxAnchorDistance ||
+      role === null ||
+      attributes === null
+    ) {
+      valid = false;
+      continue;
+    }
+
+    const entry: ElementStateEntry = {
+      tag,
+      distance: rawDistance,
+      attributes,
+    };
+    if (role !== undefined) {
+      entry.role = role;
+    }
+    entries.push(entry);
+  }
+
+  return valid ? entries : null;
+}
+
+function validateHostContext(
+  value: unknown,
+  path: string,
+  limits: ValidationLimits,
+  issues: ValidationIssue[],
+): SpotnoteHostContext | undefined | null {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(value)) {
+    pushIssue(issues, path, 'Must be a plain JSON object.');
+    return null;
+  }
+
+  let totalKeys = 0;
+  let valid = true;
+  const activeAncestors = new WeakSet<object>();
+
+  const walkValue = (node: unknown, nodePath: string, depth: number): SpotnoteJsonValue | null => {
+    if (node === null || typeof node === 'boolean') {
+      return node;
+    }
+    if (typeof node === 'number') {
+      if (!Number.isFinite(node)) {
+        pushIssue(issues, nodePath, 'Must be a finite number.');
+        valid = false;
+        return null;
+      }
+      return node;
+    }
+    if (typeof node === 'string') {
+      if (node.length > limits.maxHostContextStringLength) {
+        pushIssue(
+          issues,
+          nodePath,
+          `Must be at most ${limits.maxHostContextStringLength} characters.`,
+        );
+        valid = false;
+        return null;
+      }
+      return node;
+    }
+    if (Array.isArray(node)) {
+      if (depth >= limits.maxHostContextDepth) {
+        pushIssue(
+          issues,
+          nodePath,
+          `Exceeds maximum nesting depth of ${limits.maxHostContextDepth}.`,
+        );
+        valid = false;
+        return null;
+      }
+      if (node.length > limits.maxHostContextArrayLength) {
+        pushIssue(
+          issues,
+          nodePath,
+          `Must contain at most ${limits.maxHostContextArrayLength} items.`,
+        );
+        valid = false;
+        return null;
+      }
+      if (activeAncestors.has(node)) {
+        pushIssue(issues, nodePath, 'Circular reference is not allowed.');
+        valid = false;
+        return null;
+      }
+      activeAncestors.add(node);
+      try {
+        const arr: SpotnoteJsonValue[] = [];
+        for (let i = 0; i < node.length; i += 1) {
+          const item = walkValue(node[i], `${nodePath}[${i}]`, depth + 1);
+          if (item !== null || node[i] === null) {
+            arr.push(item as SpotnoteJsonValue);
+          }
+        }
+        return arr;
+      } finally {
+        activeAncestors.delete(node);
+      }
+    }
+    if (isPlainObject(node)) {
+      if (depth >= limits.maxHostContextDepth) {
+        pushIssue(
+          issues,
+          nodePath,
+          `Exceeds maximum nesting depth of ${limits.maxHostContextDepth}.`,
+        );
+        valid = false;
+        return null;
+      }
+      if (activeAncestors.has(node)) {
+        pushIssue(issues, nodePath, 'Circular reference is not allowed.');
+        valid = false;
+        return null;
+      }
+      activeAncestors.add(node);
+      try {
+        const obj: Record<string, SpotnoteJsonValue> = {};
+        for (const key of Object.keys(node)) {
+          const keyPath = `${nodePath}.${key}`;
+          if (FORBIDDEN_KEYS.has(key)) {
+            pushIssue(issues, keyPath, 'Forbidden property name.');
+            valid = false;
+            continue;
+          }
+          if (key.length === 0 || key.length > limits.maxHostContextKeyLength) {
+            pushIssue(
+              issues,
+              keyPath,
+              `Property name must be 1 to ${limits.maxHostContextKeyLength} characters.`,
+            );
+            valid = false;
+            continue;
+          }
+          totalKeys += 1;
+          if (totalKeys > limits.maxHostContextKeys) {
+            pushIssue(
+              issues,
+              path,
+              `Exceeds maximum total key count of ${limits.maxHostContextKeys}.`,
+            );
+            valid = false;
+            break;
+          }
+          const child = walkValue(node[key], keyPath, depth + 1);
+          if (child !== null || node[key] === null) {
+            obj[key] = child as SpotnoteJsonValue;
+          }
+        }
+        return obj;
+      } finally {
+        activeAncestors.delete(node);
+      }
+    }
+
+    pushIssue(issues, nodePath, 'Must be a plain JSON value.');
+    valid = false;
+    return null;
+  };
+
+  activeAncestors.add(value);
+  const root: SpotnoteHostContext = {};
+  try {
+    for (const key of Object.keys(value)) {
+      const keyPath = `${path}.${key}`;
+      if (FORBIDDEN_KEYS.has(key)) {
+        pushIssue(issues, keyPath, 'Forbidden property name.');
+        valid = false;
+        continue;
+      }
+      if (key.length === 0 || key.length > limits.maxHostContextKeyLength) {
+        pushIssue(
+          issues,
+          keyPath,
+          `Property name must be 1 to ${limits.maxHostContextKeyLength} characters.`,
+        );
+        valid = false;
+        continue;
+      }
+      totalKeys += 1;
+      if (totalKeys > limits.maxHostContextKeys) {
+        pushIssue(issues, path, `Exceeds maximum total key count of ${limits.maxHostContextKeys}.`);
+        valid = false;
+        break;
+      }
+      const child = walkValue(value[key], keyPath, 1);
+      if (child !== null || value[key] === null) {
+        root[key] = child as SpotnoteJsonValue;
+      }
+    }
+  } finally {
+    activeAncestors.delete(value);
+  }
+
+  if (!valid) {
+    return null;
+  }
+
+  const serializedBytes = utf8ByteLength(JSON.stringify(root));
+  if (serializedBytes > limits.maxHostContextBytes) {
+    pushIssue(
+      issues,
+      path,
+      `Serialized size exceeds the ${limits.maxHostContextBytes}-byte limit.`,
+    );
+    return null;
+  }
+
+  return Object.keys(root).length > 0 ? root : undefined;
+}
+
 function validateContext(
   value: unknown,
   path: string,
@@ -432,6 +927,16 @@ function validateContext(
   );
   const anchor =
     schemaVersion >= 2 ? validateAnchor(value.anchor, `${path}.anchor`, limits, issues) : undefined;
+  const environment =
+    schemaVersion >= 2
+      ? validateEnvironment(value.environment, `${path}.environment`, limits, issues)
+      : undefined;
+  const state =
+    schemaVersion >= 2 ? validateState(value.state, `${path}.state`, limits, issues) : undefined;
+  const hostContext =
+    schemaVersion >= 2
+      ? validateHostContext(value.hostContext, `${path}.hostContext`, limits, issues)
+      : undefined;
   const boundingBox = validateBoundingBox(value.boundingBox, `${path}.boundingBox`, issues);
   const viewport = validateViewport(value.viewport, `${path}.viewport`, issues);
 
@@ -447,6 +952,9 @@ function validateContext(
     selector === null ||
     domPath === null ||
     anchor === null ||
+    environment === null ||
+    state === null ||
+    hostContext === null ||
     elementText === null ||
     htmlExcerpt === null ||
     boundingBox === null ||
@@ -477,6 +985,15 @@ function validateContext(
   }
   if (anchor !== undefined) {
     context.anchor = anchor;
+  }
+  if (environment !== undefined) {
+    context.environment = environment;
+  }
+  if (state !== undefined) {
+    context.state = state;
+  }
+  if (hostContext !== undefined) {
+    context.hostContext = hostContext;
   }
   return context;
 }

@@ -1015,6 +1015,56 @@ describe('createSpotnoteServer & createSpotnote', () => {
       selector: '[aria-label="CPF [REDACTED]"]',
       distance: 1,
     });
+
+    // 3. v2 environment, state, and hostContext are validated and PII-redacted server-side
+    const v2ContextBatch = makeBatchBody();
+    const ctxNote = v2ContextBatch.notes[0];
+    assert.ok(ctxNote);
+    (ctxNote.context as Record<string, unknown>).environment = {
+      lang: 'pt-BR',
+      colorScheme: 'dark',
+      htmlClass: 'dark user-alice@example.com',
+      htmlData: {
+        'data-theme': 'dark',
+        'data-contact': '(11) 98765-4321',
+        'data-12345678900': 'drop-pii-key',
+      },
+    };
+    (ctxNote.context as Record<string, unknown>).state = [
+      {
+        tag: 'button',
+        distance: 0,
+        attributes: { 'data-state': 'alice@example.com', 'aria-expanded': 'true' },
+      },
+    ];
+    (ctxNote.context as Record<string, unknown>).hostContext = {
+      plan: 'pro',
+      nested: { owner: 'CPF 123.456.789-00', tags: ['beta', 'bob@example.com'] },
+      'alice@example.com': 'drop-key',
+    };
+    const v2CtxRes = await server.handler(makeNotesRequest(v2ContextBatch));
+    assert.equal(v2CtxRes.status, 202);
+    const forwardedCtx = capturedCalls[2]?.payload.notes[0]?.context;
+    assert.deepEqual(forwardedCtx?.environment, {
+      lang: 'pt-BR',
+      colorScheme: 'dark',
+      htmlClass: 'dark [REDACTED]',
+      htmlData: {
+        'data-theme': 'dark',
+        'data-contact': '[REDACTED]',
+      },
+    });
+    assert.deepEqual(forwardedCtx?.state, [
+      {
+        tag: 'button',
+        distance: 0,
+        attributes: { 'data-state': '[REDACTED]', 'aria-expanded': 'true' },
+      },
+    ]);
+    assert.deepEqual(forwardedCtx?.hostContext, {
+      plan: 'pro',
+      nested: { owner: 'CPF [REDACTED]', tags: ['beta', '[REDACTED]'] },
+    });
   });
 
   it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {

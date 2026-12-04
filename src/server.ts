@@ -11,6 +11,9 @@ export {
 } from './server/store.js';
 export {
   type BoundingBox,
+  type ColorSchemePreference,
+  type DocumentEnvironment,
+  type ElementStateEntry,
   type EnabledUserRecord,
   type GetUserFn,
   type NoteAnchor,
@@ -23,9 +26,13 @@ export {
   type RemoveSpotnoteUserResult,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
+  type SpotnoteContextProvider,
   type SpotnoteErrorBody,
   type SpotnoteErrorCode,
   type SpotnoteErrorContext,
+  type SpotnoteHostContext,
+  type SpotnoteJsonPrimitive,
+  type SpotnoteJsonValue,
   type SpotnoteNextRoute,
   type SpotnoteNote,
   type SpotnoteRateLimitConfig,

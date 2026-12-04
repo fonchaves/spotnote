@@ -54,6 +54,40 @@ export interface NoteAnchor {
   distance: number;
 }
 
+export type ColorSchemePreference = 'light' | 'dark' | 'no-preference';
+
+export interface DocumentEnvironment {
+  /** `<html lang>` attribute on non-masked documents, when present. */
+  lang?: string;
+  /** Browser/OS `prefers-color-scheme` preference, when detectable. */
+  colorScheme?: ColorSchemePreference;
+  /** Sanitized, truncated `class` attribute on `<html>` (e.g. theme classes), when present. */
+  htmlClass?: string;
+  /** Sanitized, truncated `data-*` attributes on `<html>` (e.g. `data-theme`), when present. */
+  htmlData?: Record<string, string>;
+}
+
+export interface ElementStateEntry {
+  /** Lowercase HTML tag name of the element carrying this state. */
+  tag: string;
+  /** Number of ancestor steps from the target element (0 = target itself, 1 = parent, etc.). */
+  distance: number;
+  /** Explicit ARIA role attribute on this non-masked element, when present. */
+  role?: string;
+  /** Allowlisted state attributes present on this element (values redacted & truncated). */
+  attributes: Record<string, string>;
+}
+
+export type SpotnoteJsonPrimitive = string | number | boolean | null;
+export type SpotnoteJsonValue =
+  | SpotnoteJsonPrimitive
+  | SpotnoteJsonValue[]
+  | { [key: string]: SpotnoteJsonValue };
+export type SpotnoteHostContext = Record<string, SpotnoteJsonValue>;
+
+/** Optional callback provided by the host app returning opaque JSON context (plan, role, feature flags). */
+export type SpotnoteContextProvider = () => SpotnoteHostContext | null | undefined;
+
 export interface NoteContext {
   /** Lowercase HTML tag name of the target element (e.g. 'button', 'a', 'div'). */
   tag: string;
@@ -73,6 +107,12 @@ export interface NoteContext {
   htmlExcerpt: string;
   boundingBox: BoundingBox;
   viewport: ViewportInfo;
+  /** Generic document and browser environment metadata (`<html lang>`, `prefers-color-scheme`, `<html>` classes/data-*). */
+  environment?: DocumentEnvironment;
+  /** Allowlisted standard ARIA/HTML and headless UI library state attributes on the target element and its ancestors. */
+  state?: ElementStateEntry[];
+  /** Optional opaque JSON object supplied by the host app's `getContext()` callback (size-, depth-, and PII-sanitized). */
+  hostContext?: SpotnoteHostContext;
 }
 
 export interface SpotnoteNote {

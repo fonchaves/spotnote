@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { redactSensitivePatterns } from '../shared/redact.js';
+import { redactHostContext } from '../shared/context.js';
+import { containsSensitivePattern, redactSensitivePatterns } from '../shared/redact.js';
 import { handleAdminAction, renderAdminPage, renderAdminStylesheetResponse } from './admin.js';
 import {
   CSRF_COOKIE_NAME,
@@ -359,6 +360,54 @@ function sanitizeNoteContextForWebhook(
         ? { selector: redactSensitivePatterns(sanitized.anchor.selector) }
         : {}),
     };
+  }
+  if (sanitized.environment !== undefined) {
+    const env = { ...sanitized.environment };
+    if (env.lang !== undefined) {
+      env.lang = redactSensitivePatterns(env.lang);
+    }
+    if (env.htmlClass !== undefined) {
+      env.htmlClass = redactSensitivePatterns(env.htmlClass);
+    }
+    if (env.htmlData !== undefined) {
+      const safeData: Record<string, string> = {};
+      for (const [k, v] of Object.entries(env.htmlData)) {
+        if (!containsSensitivePattern(k)) {
+          safeData[k] = redactSensitivePatterns(v);
+        }
+      }
+      if (Object.keys(safeData).length > 0) {
+        env.htmlData = safeData;
+      } else {
+        delete env.htmlData;
+      }
+    }
+    if (Object.keys(env).length > 0) {
+      sanitized.environment = env;
+    } else {
+      delete sanitized.environment;
+    }
+  }
+  if (sanitized.state !== undefined) {
+    sanitized.state = sanitized.state.map((entry) => {
+      const safeAttrs: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.attributes)) {
+        safeAttrs[k] = redactSensitivePatterns(v);
+      }
+      return {
+        ...entry,
+        ...(entry.role !== undefined ? { role: redactSensitivePatterns(entry.role) } : {}),
+        attributes: safeAttrs,
+      };
+    });
+  }
+  if (sanitized.hostContext !== undefined) {
+    const safeHostContext = redactHostContext(sanitized.hostContext);
+    if (safeHostContext !== undefined) {
+      sanitized.hostContext = safeHostContext;
+    } else {
+      delete sanitized.hostContext;
+    }
   }
   return {
     context: sanitized,

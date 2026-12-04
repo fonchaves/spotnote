@@ -133,6 +133,100 @@ describe('validateBatchPayload', () => {
     assert.equal(validateBatchPayload(extraKey).ok, false);
   });
 
+  it('validates v2 environment, allowlisted state, and hostContext limits strictly', () => {
+    const valid = makeValidPayload();
+    const ctx = firstNote(valid).context as Record<string, unknown>;
+    ctx.environment = {
+      lang: 'pt-BR',
+      colorScheme: 'dark',
+      htmlClass: 'dark antialiased',
+      htmlData: { 'data-theme': 'dark' },
+    };
+    ctx.state = [
+      {
+        tag: 'button',
+        distance: 0,
+        role: 'button',
+        attributes: { 'aria-expanded': 'true', 'data-state': 'open' },
+      },
+    ];
+    ctx.hostContext = {
+      plan: 'pro',
+      flags: { ribbon: true, tags: ['a', 'b'] },
+    };
+
+    const res = validateBatchPayload(valid);
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.deepEqual(res.data.notes[0]?.context.environment, ctx.environment);
+      assert.deepEqual(res.data.notes[0]?.context.state, ctx.state);
+      assert.deepEqual(res.data.notes[0]?.context.hostContext, ctx.hostContext);
+    }
+
+    // Rejects v2 fields on v1 payload
+    for (const field of ['environment', 'state', 'hostContext'] as const) {
+      const v1 = makeValidPayload();
+      (v1 as { schemaVersion: number }).schemaVersion = 1;
+      (firstNote(v1).context as Record<string, unknown>)[field] = ctx[field];
+      assert.equal(validateBatchPayload(v1).ok, false, `v1 must reject context.${field}`);
+    }
+
+    // Rejects non-allowlisted state attribute
+    const badStateAttr = makeValidPayload();
+    (firstNote(badStateAttr).context as Record<string, unknown>).state = [
+      { tag: 'input', distance: 0, attributes: { value: 'secret' } },
+    ];
+    assert.equal(validateBatchPayload(badStateAttr).ok, false);
+
+    // Rejects invalid htmlData attribute name
+    const badHtmlData = makeValidPayload();
+    (firstNote(badHtmlData).context as Record<string, unknown>).environment = {
+      htmlData: { 'data-spotnote-mask': 'true' },
+    };
+    assert.equal(validateBatchPayload(badHtmlData).ok, false);
+
+    // Rejects invalid colorScheme
+    const badScheme = makeValidPayload();
+    (firstNote(badScheme).context as Record<string, unknown>).environment = {
+      colorScheme: 'sepia',
+    };
+    assert.equal(validateBatchPayload(badScheme).ok, false);
+
+    // Rejects hostContext exceeding depth limit (> 4)
+    const deepHost = makeValidPayload();
+    (firstNote(deepHost).context as Record<string, unknown>).hostContext = {
+      a: { b: { c: { d: { e: 1 } } } },
+    };
+    assert.equal(validateBatchPayload(deepHost).ok, false);
+
+    // Rejects hostContext exceeding byte limit (> 2048 bytes)
+    const bigHost = makeValidPayload();
+    const bigObj: Record<string, string> = {};
+    for (let i = 0; i < 15; i += 1) {
+      bigObj[`k${i}`] = 'x'.repeat(200);
+    }
+    (firstNote(bigHost).context as Record<string, unknown>).hostContext = bigObj;
+    assert.equal(validateBatchPayload(bigHost).ok, false);
+
+    // Rejects hostContext with prototype pollution key
+    const protoHost = JSON.parse(
+      JSON.stringify(makeValidPayload()).replace(
+        '"viewport":{',
+        '"hostContext":{"__proto__":{"pwn":true}},"viewport":{',
+      ),
+    );
+    assert.equal(validateBatchPayload(protoHost).ok, false);
+
+    // Rejects hostContext exceeding total keys (> 50)
+    const manyKeysHost = makeValidPayload();
+    const manyKeys: Record<string, number> = {};
+    for (let i = 0; i < 51; i += 1) {
+      manyKeys[`k${i}`] = i;
+    }
+    (firstNote(manyKeysHost).context as Record<string, unknown>).hostContext = manyKeys;
+    assert.equal(validateBatchPayload(manyKeysHost).ok, false);
+  });
+
   it('accepts a payload without optional build, optional structural fields, and optional viewport properties', () => {
     const payload = makeValidPayload();
     delete (payload as { build?: string }).build;

@@ -8,6 +8,7 @@ import {
   scopeStorageKey,
 } from './widget/storage.js';
 import type {
+  SpotnoteContextProvider,
   SpotnoteHeadersProvider,
   SpotnoteLabels,
   SpotnoteLocale,
@@ -36,6 +37,11 @@ export interface SpotnoteProps {
   allowedQueryParams?: readonly string[];
   /** Partial UI copy override. */
   labels?: Partial<SpotnoteLabels>;
+  /**
+   * Optional callback returning an opaque plain JSON object (e.g. plan, role, feature flags)
+   * attached to each captured note's `context.hostContext` after size, depth, and PII checks.
+   */
+  getContext?: SpotnoteContextProvider;
   /** Extra request headers (or async factory) sent to `/status` and `/notes`. */
   headers?: SpotnoteHeadersProvider;
   /** Fetch credentials mode. Defaults to `'same-origin'`. */
@@ -70,6 +76,7 @@ export function Spotnote({
   storageKey,
   allowedQueryParams,
   labels,
+  getContext,
   headers,
   credentials = 'same-origin',
   disabled = false,
@@ -165,11 +172,12 @@ export function Spotnote({
       return;
     }
     el.labels = labels;
+    el.getContext = getContext;
     el.headers = headers;
     el.credentials = credentials;
     el.allowedQueryParams = allowedQueryParams;
     el.fetchImpl = fetchImpl;
-  }, [status.enabled, labels, headers, credentials, allowedQueryParams, fetchImpl]);
+  }, [status.enabled, labels, getContext, headers, credentials, allowedQueryParams, fetchImpl]);
 
   if (!status.enabled || disabled) {
     return null;

@@ -154,12 +154,14 @@ describe('<Spotnote /> React component', () => {
     assert.equal(widget.getAttribute('allowed-query-params'), 'tab');
   });
 
-  it('forwards the optional nonce, theme, locale, and labels props to <spotnote-widget>', async () => {
+  it('forwards the optional nonce, theme, locale, labels, and getContext props to <spotnote-widget>', async () => {
     const mockFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ enabled: true }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
+
+    const getContext = () => ({ plan: 'pro', role: 'owner' });
 
     root = createRoot(container);
     await act(async () => {
@@ -169,6 +171,7 @@ describe('<Spotnote /> React component', () => {
           theme: 'dark',
           locale: 'es',
           labels: { inspectButton: 'Reportar' },
+          getContext,
           fetchImpl: mockFetch,
         }),
       );
@@ -182,6 +185,7 @@ describe('<Spotnote /> React component', () => {
     assert.equal(widget.getAttribute('nonce'), 'react-nonce-xyz');
     assert.equal(widget.getAttribute('theme'), 'dark');
     assert.equal(widget.getAttribute('locale'), 'es');
+    assert.equal((widget as unknown as { getContext?: unknown }).getContext, getContext);
     const inspectBtn = widget.shadowRoot?.querySelector<HTMLButtonElement>(
       '[data-spotnote-action="inspect"]',
     );

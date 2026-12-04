@@ -1,11 +1,18 @@
 export {
   type BoundingBox,
+  type ColorSchemePreference,
+  type DocumentEnvironment,
+  type ElementStateEntry,
   type NoteAnchor,
   type NoteAnchorKind,
   type NoteContext,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
+  type SpotnoteContextProvider,
   type SpotnoteErrorCode,
+  type SpotnoteHostContext,
+  type SpotnoteJsonPrimitive,
+  type SpotnoteJsonValue,
   type SpotnoteNote,
   type SpotnoteSchemaVersion,
   type SpotnoteStatusResponse,
@@ -124,6 +131,20 @@ export interface ValidationLimits {
   maxIdLength: number;
   maxAnchorValueLength: number;
   maxAnchorDistance: number;
+  maxLangLength: number;
+  maxHtmlClassLength: number;
+  maxHtmlDataEntries: number;
+  maxHtmlDataKeyLength: number;
+  maxHtmlDataValueLength: number;
+  maxStateEntries: number;
+  maxStateAttrsPerEntry: number;
+  maxStateValueLength: number;
+  maxHostContextBytes: number;
+  maxHostContextDepth: number;
+  maxHostContextKeys: number;
+  maxHostContextKeyLength: number;
+  maxHostContextStringLength: number;
+  maxHostContextArrayLength: number;
 }
 
 export interface SpotnoteRateLimitConfig {

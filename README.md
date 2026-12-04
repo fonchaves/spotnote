@@ -194,6 +194,23 @@ Built-in locales are `'pt-BR'` (default), `'en'`, and `'es'`. Pass `labels` to o
 
 On `<spotnote-widget>`, `locale="es"` can be set as an attribute and `el.labels = { ... }` as a DOM property.
 
+### Optional Host Context (`getContext`)
+
+Host apps can optionally pass a `getContext()` callback returning an opaque plain JSON object (such as plan tier, role, or active feature flags). Without it, nothing changes:
+
+```tsx
+<Spotnote
+  build={process.env.NEXT_PUBLIC_APP_BUILD}
+  getContext={() => ({
+    plan: workspace.plan,
+    role: user.role,
+    flags: { compactSidebar: featureFlags.compactSidebar },
+  })}
+/>
+```
+
+On `<spotnote-widget>`, assign `el.getContext = () => ({ ... })` as a DOM property. Spotnote validates the return value as plain JSON, enforces depth (4), key (50), string (256), array (32), and byte (2 KiB) limits, and redacts PII patterns before forwarding it in `context.hostContext`.
+
 ---
 
 ## Content Security Policy (CSP)
@@ -279,14 +296,15 @@ When `base-path` is set (without `endpoint`), `<spotnote-widget>` checks `GET <b
 ## Safe-by-Default Capture (LGPD)
 
 - **No screenshots** are taken.
-- **Structure first:** Captures `tag`, `role`, `ariaLabel`, `testId`, `route`, `url`, `selector`, `domPath`, `boundingBox`, `viewport`, and `build`.
+- **Structure first:** Captures `tag`, `role`, `ariaLabel`, `testId`, `route`, `url`, `selector`, `domPath`, nearest stable `anchor` (`data-testid`, stable `id`, `aria-label`, or section heading), `boundingBox`, `viewport` (including scroll position and `devicePixelRatio`), `environment` (`<html lang>`, `prefers-color-scheme`, and sanitized `<html>` `class`/`data-*`), allowlisted UI `state` attributes on the element and its ancestors, optional `hostContext`, and `build`.
 - **URL sanitization:** Captures only `origin + pathname` by default; credentials, fragments, and query parameters are stripped unless explicitly allowlisted by name on **both** the client (`allowedQueryParams` / `allowed-query-params`) and the server (`createSpotnote({ allowedQueryParams })` / `createSpotnoteServer({ allowedQueryParams })`).
 - **Automatic PII & free-text protection:**
-  - Native form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) and ARIA form roles never emit values or value-bearing ARIA attributes.
-  - Email addresses, CPFs, CNPJs, phone numbers, `dd/mm/yyyy` dates, and payment card-like digit sequences are redacted with `[REDACTED]` by default in captured text, HTML excerpts, URLs, and selectors/DOM paths — and re-sanitized server-side before forwarding to the webhook.
-  - Long free-text blocks (> 80 characters) and cumulative text exceeding the `htmlExcerpt` text budget (160 characters) are replaced with `[REDACTED]`, keeping only short static UI labels.
+  - Native form controls (`<input>`, `<textarea>`, `<select>`, `<option>`, `[contenteditable]`) and ARIA form roles never emit values or value-bearing ARIA/state attributes.
+  - Email addresses, CPFs, CNPJs, phone numbers, `dd/mm/yyyy` dates, and payment card-like digit sequences are redacted with `[REDACTED]` by default in captured text, HTML excerpts, anchors, `<html>` attributes, UI state, host `getContext()` output, URLs, and selectors/DOM paths — and re-sanitized server-side before forwarding to the webhook.
+  - Long free-text blocks (> 80 characters) and cumulative text exceeding the `htmlExcerpt` text budget (160 characters) are replaced with `[REDACTED]`, keeping only short static UI labels (with readable spacing between text nodes).
   - Captured `htmlExcerpt` keeps only a strict structural attribute allowlist (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid*`, plus sanitized `aria-label`/`aria-labelledby` and credential/query/fragment-stripped `href`/`src` on non-form, non-masked elements).
-- **Optional explicit masking (`data-spotnote-mask`):** Pattern and length heuristics cannot distinguish short unpatterned personal text (such as person names, short addresses, or currency amounts) from static UI labels. Place `data-spotnote-mask` on tables, cards, or lists displaying people or customer records to redact their entire subtree and attributes unconditionally.
+  - Captured `state` keeps only explicitly allowlisted standard ARIA/HTML and headless UI library state attributes (`aria-expanded`, `aria-pressed`, `aria-selected`, `aria-current`, `aria-disabled`, `open`, `disabled`, and `data-state`-style attributes from Radix UI / Base UI), truncated after PII redaction.
+- **Optional explicit masking (`data-spotnote-mask`):** Pattern and length heuristics cannot distinguish short unpatterned personal text (such as person names, short addresses, or currency amounts) from static UI labels. Place `data-spotnote-mask` on tables, cards, or lists displaying people or customer records to redact their entire subtree, anchors, state, and attributes unconditionally.
 - **User data erasure:** Spotnote persists only enabled/disabled user emails (and `updated_by` audit references) in its own SQLite file. Admins can erase a user at any time via the **Remove** button on `/api/spotnote/admin` (the default, requiring zero host code), or hosts can optionally call `removeUser` from `@fonchaves/spotnote/next` / `@fonchaves/spotnote/server` (or `spotnote.removeUser({ email, userId })` on the `createSpotnote` / `createSpotnoteServer` instance) during account deletion. See [Removing a user's data](#removing-a-users-data).
 
 ---
