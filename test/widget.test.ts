@@ -817,4 +817,74 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(domEnv.win.localStorage.getItem('spotnote:failed-batch:subj_user_a'), null);
     signedOutEl.remove();
   });
+
+  it('applies widget styles via a shared adoptedStyleSheets CSSStyleSheet without injecting <style>', async () => {
+    const mod = (await import(
+      `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/widget/spotnote-widget.js');
+    const tagName = `spotnote-widget-sheet-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+
+    const el1 = domEnv.win.document.createElement(tagName);
+    el1.setAttribute('endpoint', '/api/spotnote/notes');
+    el1.setAttribute('nonce', 'ignored-when-adopted');
+    domEnv.win.document.body.appendChild(el1);
+
+    const el2 = domEnv.win.document.createElement(tagName);
+    el2.setAttribute('endpoint', '/api/spotnote/notes');
+    domEnv.win.document.body.appendChild(el2);
+
+    const shadow1 = el1.shadowRoot;
+    const shadow2 = el2.shadowRoot;
+    assert.ok(shadow1);
+    assert.ok(shadow2);
+    assert.equal(shadow1.querySelector('style'), null);
+    assert.equal(shadow2.querySelector('style'), null);
+    assert.equal(shadow1.adoptedStyleSheets.length, 1);
+    assert.equal(shadow2.adoptedStyleSheets.length, 1);
+    assert.equal(
+      shadow1.adoptedStyleSheets[0],
+      shadow2.adoptedStyleSheets[0],
+      'All widget instances in the same window must share one CSSStyleSheet',
+    );
+    assert.ok((shadow1.adoptedStyleSheets[0]?.cssRules.length ?? 0) > 0);
+  });
+
+  it('falls back to a <style> element with optional nonce when adoptedStyleSheets is unsupported', async () => {
+    const winWithSheet = domEnv.win as unknown as { CSSStyleSheet?: unknown };
+    const prevSheet = winWithSheet.CSSStyleSheet;
+    winWithSheet.CSSStyleSheet = undefined;
+
+    try {
+      const mod = (await import(
+        `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+      )) as typeof import('../src/widget/spotnote-widget.js');
+      const tagName = `spotnote-widget-fallback-${Math.random().toString(36).slice(2, 8)}`;
+      mod.registerSpotnoteWidget(tagName);
+
+      const withNonceEl = domEnv.win.document.createElement(tagName);
+      withNonceEl.setAttribute('endpoint', '/api/spotnote/notes');
+      withNonceEl.setAttribute('nonce', 'csp-nonce-123');
+      domEnv.win.document.body.appendChild(withNonceEl);
+
+      const fallbackStyle = withNonceEl.shadowRoot?.querySelector('style');
+      assert.ok(fallbackStyle, 'Expected fallback <style> element');
+      assert.equal(fallbackStyle.getAttribute('nonce'), 'csp-nonce-123');
+      assert.ok(fallbackStyle.textContent?.includes('.sn-dock'));
+
+      // Updating nonce property updates the fallback <style> attribute
+      (withNonceEl as unknown as SpotnoteWidget).nonce = 'csp-nonce-456';
+      assert.equal(fallbackStyle.getAttribute('nonce'), 'csp-nonce-456');
+
+      const withoutNonceEl = domEnv.win.document.createElement(tagName);
+      withoutNonceEl.setAttribute('endpoint', '/api/spotnote/notes');
+      domEnv.win.document.body.appendChild(withoutNonceEl);
+
+      const styleNoNonce = withoutNonceEl.shadowRoot?.querySelector('style');
+      assert.ok(styleNoNonce);
+      assert.equal(styleNoNonce.getAttribute('nonce'), null);
+    } finally {
+      winWithSheet.CSSStyleSheet = prevSheet;
+    }
+  });
 });

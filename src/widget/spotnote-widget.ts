@@ -31,6 +31,37 @@ const VALID_POSITIONS = new Set<SpotnoteWidgetPosition>([
   'top-left',
 ]);
 
+type StyleSheetConstructor = new () => CSSStyleSheet;
+
+const sharedStyleSheets = new WeakMap<StyleSheetConstructor, CSSStyleSheet>();
+
+function getSharedWidgetStyleSheet(win: Window | null): CSSStyleSheet | null {
+  const winWithSheet = win as (Window & { CSSStyleSheet?: StyleSheetConstructor }) | null;
+  const StyleSheetCtor =
+    winWithSheet?.CSSStyleSheet ??
+    (typeof CSSStyleSheet !== 'undefined' ? (CSSStyleSheet as StyleSheetConstructor) : undefined);
+  if (typeof StyleSheetCtor !== 'function') {
+    return null;
+  }
+
+  const existing = sharedStyleSheets.get(StyleSheetCtor);
+  if (existing) {
+    return existing;
+  }
+
+  try {
+    const sheet = new StyleSheetCtor();
+    if (typeof sheet.replaceSync !== 'function') {
+      return null;
+    }
+    sheet.replaceSync(WIDGET_STYLES);
+    sharedStyleSheets.set(StyleSheetCtor, sheet);
+    return sheet;
+  } catch {
+    return null;
+  }
+}
+
 function generateNoteId(): string {
   if (
     typeof globalThis.crypto !== 'undefined' &&
@@ -139,6 +170,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
       'position',
       'disabled',
       'allowed-query-params',
+      'nonce',
     ];
   }
 
@@ -171,6 +203,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _rendered = false;
 
   // Shadow DOM references
+  private _styleEl: HTMLStyleElement | null = null;
   private _rootEl!: HTMLDivElement;
   private _highlightEl!: HTMLDivElement;
   private _highlightLabelEl!: HTMLDivElement;
@@ -277,6 +310,18 @@ export class SpotnoteWidget extends BaseHTMLElement {
       this.setAttribute('disabled', '');
     } else {
       this.removeAttribute('disabled');
+    }
+  }
+
+  override get nonce(): string {
+    return this.getAttribute('nonce')?.trim() ?? '';
+  }
+
+  override set nonce(value: string) {
+    if (value) {
+      this.setAttribute('nonce', value);
+    } else {
+      this.removeAttribute('nonce');
     }
   }
 
@@ -413,6 +458,17 @@ export class SpotnoteWidget extends BaseHTMLElement {
         void this.checkServerStatus();
         return;
       }
+    }
+    if (name === 'nonce') {
+      if (this._styleEl) {
+        const value = this.nonce;
+        if (value) {
+          this._styleEl.setAttribute('nonce', value);
+        } else {
+          this._styleEl.removeAttribute('nonce');
+        }
+      }
+      return;
     }
     if (!this._rendered) {
       return;
@@ -845,6 +901,27 @@ export class SpotnoteWidget extends BaseHTMLElement {
     return resolveLabels(this.locale, this._labelsOverride);
   }
 
+  private applyShadowStyles(shadow: ShadowRoot, doc: Document): HTMLStyleElement | null {
+    if ('adoptedStyleSheets' in shadow) {
+      const sheet = getSharedWidgetStyleSheet(this.getWindow());
+      if (sheet) {
+        try {
+          shadow.adoptedStyleSheets = [sheet];
+          return null;
+        } catch {
+          // Fall back to <style> below if adoptedStyleSheets assignment fails.
+        }
+      }
+    }
+
+    const styleEl = doc.createElement('style');
+    if (this.nonce) {
+      styleEl.setAttribute('nonce', this.nonce);
+    }
+    styleEl.textContent = WIDGET_STYLES;
+    return styleEl;
+  }
+
   private ensureShadowDom(): void {
     if (this._rendered) {
       return;
@@ -852,8 +929,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     const shadow = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
     const doc = this.ownerDocument;
 
-    const styleEl = doc.createElement('style');
-    styleEl.textContent = WIDGET_STYLES;
+    this._styleEl = this.applyShadowStyles(shadow, doc);
 
     this._rootEl = doc.createElement('div');
     this._rootEl.className = 'sn-root';
@@ -1023,7 +1099,11 @@ export class SpotnoteWidget extends BaseHTMLElement {
       this._dockEl,
     );
 
-    shadow.append(styleEl, this._rootEl);
+    if (this._styleEl) {
+      shadow.append(this._styleEl, this._rootEl);
+    } else {
+      shadow.append(this._rootEl);
+    }
     this._rendered = true;
   }
 

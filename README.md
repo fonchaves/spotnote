@@ -130,6 +130,19 @@ Users for whom `getUser(request)` returns `isAdmin: true` can visit `/api/spotno
 
 ---
 
+## Content Security Policy (CSP)
+
+Spotnote works under strict nonce-based CSPs (without `'unsafe-inline'`):
+
+- **Widget (`<Spotnote />` and `<spotnote-widget>`):**
+  - Applies its Shadow DOM styles via a shared constructable stylesheet (`new CSSStyleSheet()` + `shadowRoot.adoptedStyleSheets`), which `style-src` does not gate, and updates dynamic positions only through CSSOM properties (`element.style.*`) rather than `style=""` attributes. No `style-src` hashes, nonces, or `'unsafe-inline'` are required in modern browsers.
+  - On older browsers without `adoptedStyleSheets`, the widget falls back to an inline `<style>` inside its Shadow DOM. If you need to support that fallback under a strict `style-src`, pass the request's CSP nonce via `<Spotnote nonce={nonce} />` or `<spotnote-widget nonce="...">`.
+  - Ensure `connect-src` allows `'self'` (or the origin of `endpoint` / `basePath`) so `/status` and `/notes` requests succeed.
+- **Admin page (`/api/spotnote/admin`):**
+  - Serves zero inline scripts or inline styles and emits its own strict `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` header, loading `/api/spotnote/admin/styles.css` from `'self'`. No host CSP changes are needed.
+
+---
+
 ## Removing Spotnote
 
 Removing Spotnote from a host app takes the same small footprint:

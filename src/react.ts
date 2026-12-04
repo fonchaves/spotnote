@@ -39,6 +39,8 @@ export interface SpotnoteProps {
   credentials?: RequestCredentials;
   /** Disables the status check and hides the widget when true. */
   disabled?: boolean;
+  /** Optional CSP nonce applied only to the `<style>` fallback when `adoptedStyleSheets` is unavailable. */
+  nonce?: string;
   /** Optional custom fetch implementation (primarily for testing). */
   fetchImpl?: typeof fetch;
 }
@@ -67,6 +69,7 @@ export function Spotnote({
   headers,
   credentials = 'same-origin',
   disabled = false,
+  nonce,
   fetchImpl,
 }: SpotnoteProps): ReactElement | null {
   const [status, setStatus] = useState<{ enabled: boolean; subject?: string }>({ enabled: false });
@@ -181,6 +184,10 @@ export function Spotnote({
   }
   if (allowedQueryParams && allowedQueryParams.length > 0) {
     elementProps['allowed-query-params'] = allowedQueryParams.join(',');
+  }
+  const trimmedNonce = nonce?.trim();
+  if (trimmedNonce) {
+    elementProps.nonce = trimmedNonce;
   }
 
   return createElement('spotnote-widget', elementProps);

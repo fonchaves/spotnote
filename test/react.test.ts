@@ -154,6 +154,31 @@ describe('<Spotnote /> React component', () => {
     assert.equal(widget.getAttribute('allowed-query-params'), 'tab');
   });
 
+  it('forwards the optional nonce prop to <spotnote-widget>', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ enabled: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(Spotnote, {
+          nonce: 'react-nonce-xyz',
+          fetchImpl: mockFetch,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const widget = container.querySelector('spotnote-widget');
+    assert.ok(widget, 'Expected <spotnote-widget> to be mounted');
+    assert.equal(widget.getAttribute('nonce'), 'react-nonce-xyz');
+  });
+
   it('skips status check and renders nothing when disabled is true', async () => {
     let calls = 0;
     const mockFetch: typeof fetch = async () => {
