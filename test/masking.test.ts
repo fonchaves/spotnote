@@ -475,11 +475,15 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
       `Customer ${REDACTED_PLACEHOLDER}`,
     );
 
-    // PII split across inline tags must still be redacted instead of split by synthetic spaces
+    // PII split across inline, block, or <br> tags must still be redacted instead of split by synthetic spaces
     const { doc: splitPiiDoc } = setupDom(`
       <p id="split-email">alice@<span>example.com</span></p>
       <p id="split-email-prefix">Email: alice@<span>example.com</span></p>
       <p id="split-cpf"><span>123.456.</span><span>789-00</span></p>
+      <div id="split-block-email"><p>alice@</p><p>example.com</p></div>
+      <p id="split-br-email">alice@<br />example.com</p>
+      <div id="split-mixed-email"><div><span>a</span><span>lice@</span></div><div><span>example</span><span>.com</span></div></div>
+      <section id="safe-plus-pii"><h2>Customer</h2><p>alice@example.com</p></section>
     `);
     assert.equal(
       extractMaskedElementText(must(splitPiiDoc.getElementById('split-email'))),
@@ -492,6 +496,22 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
     assert.equal(
       extractMaskedElementText(must(splitPiiDoc.getElementById('split-cpf'))),
       REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-block-email'))),
+      REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-br-email'))),
+      REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-mixed-email'))),
+      REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('safe-plus-pii'))),
+      `Customer ${REDACTED_PLACEHOLDER}`,
     );
   });
 });

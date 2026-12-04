@@ -107,9 +107,12 @@ interface InlineSegment {
   hadTrailingSpace: boolean;
 }
 
-function formatInlineRun(segments: readonly InlineSegment[]): string {
+function formatInlineRun(segments: readonly InlineSegment[]): {
+  formatted: string;
+  rawForBoundaryCheck: string;
+} {
   if (segments.length === 0) {
-    return '';
+    return { formatted: '', rawForBoundaryCheck: '' };
   }
 
   // First check whether concatenating the run without synthetic inline separators
@@ -128,7 +131,8 @@ function formatInlineRun(segments: readonly InlineSegment[]): string {
   }
 
   if (containsSensitivePattern(rawConcat)) {
-    return redactSensitivePatterns(rawConcat).replace(/\s+/g, ' ').trim();
+    const redacted = redactSensitivePatterns(rawConcat).replace(/\s+/g, ' ').trim();
+    return { formatted: redacted, rawForBoundaryCheck: redacted };
   }
 
   const parts: string[] = [];
@@ -141,17 +145,18 @@ function formatInlineRun(segments: readonly InlineSegment[]): string {
     const explicitSpace = seg.hadLeadingSpace || prev?.hadTrailingSpace === true;
     appendReadableSegment(parts, seg.text, explicitSpace);
   }
-  return parts.join('');
+  return { formatted: parts.join(''), rawForBoundaryCheck: rawConcat };
 }
 
 /**
  * Extract innerText-style readable text from a DOM subtree (typically a detached
  * sanitized clone) by inserting spaces across element and `<br>` boundaries so
  * sibling nodes never concatenate into unreadable run-on words, while still
- * catching PII split across inline tags before inserting synthetic separators.
+ * catching PII split across inline, block, or `<br>` boundaries before adding separators.
  */
 function extractReadableText(root: Node): string {
   const blocks: string[] = [];
+  const rawBlocks: string[] = [];
   let currentRun: InlineSegment[] = [];
   let pendingWhitespace = false;
 
@@ -159,9 +164,10 @@ function extractReadableText(root: Node): string {
     if (currentRun.length === 0) {
       return;
     }
-    const formatted = formatInlineRun(currentRun);
+    const { formatted, rawForBoundaryCheck } = formatInlineRun(currentRun);
     if (formatted) {
       blocks.push(formatted);
+      rawBlocks.push(rawForBoundaryCheck);
     }
     currentRun = [];
     pendingWhitespace = false;
@@ -211,6 +217,14 @@ function extractReadableText(root: Node): string {
 
   walk(root);
   flushRun();
+
+  // Check across block / <br> boundaries using pre-separator text so PII split across
+  // `<p>` or `<br>` (or both inline and block tags) is still redacted.
+  const combinedRaw = rawBlocks.join('');
+  if (containsSensitivePattern(combinedRaw)) {
+    return redactSensitivePatterns(combinedRaw).replace(/\s+/g, ' ').trim();
+  }
+
   return blocks.join(' ');
 }
 
