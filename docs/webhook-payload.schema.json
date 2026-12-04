@@ -245,7 +245,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "Optional CSS selector targeting the anchor element."
+          "description": "Optional unique CSS selector targeting the anchor element (omitted when non-unique)."
         },
         "distance": {
           "type": "integer",

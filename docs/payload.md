@@ -164,7 +164,7 @@ All limits are configurable via `limits` in `createSpotnote` / `createSpotnoteSe
 | `context.route`                   | `1024` chars (must start with `/`)                                                                |
 | `context.selector`                | `1024` chars                                                                                      |
 | `context.domPath`                 | `2048` chars                                                                                      |
-| `context.anchor`                  | optional (`kind`, `tag`, `value <= 128`, `selector <= 1024`, `distance <= 200`)                   |
+| `context.anchor`                  | optional (`kind`, `tag`, `value <= 128`, optional unique `selector <= 1024`, `distance <= 200`)   |
 | `context.elementText`             | `256` chars (widget caps static labels at `80` chars)                                             |
 | `context.htmlExcerpt`             | `2000` chars                                                                                      |
 | `context.environment.lang`        | `32` chars (optional)                                                                             |
@@ -174,7 +174,7 @@ All limits are configurable via `limits` in `createSpotnote` / `createSpotnoteSe
 | `context.state`                   | `10` entries, `16` allowlisted attrs/entry, values `<= 64` chars (widget `32`)                    |
 | `context.hostContext`             | `2048` UTF-8 bytes, depth `<= 4`, `50` total keys, keys `<= 64`, strings `<= 256`, arrays `<= 32` |
 
-Unknown properties are rejected (`additionalProperties: false`). On `schemaVersion: 1` requests, v2-only context fields are rejected.
+Unknown properties are rejected (`additionalProperties: false`). On `schemaVersion: 1` requests, v2-only context fields are rejected. In `context.anchor`, `selector` is emitted only when `document.querySelectorAll(selector)` uniquely resolves to that anchor element; when no unique candidate exists, `kind`, `tag`, `value`, and `distance` are preserved with `selector` omitted.
 
 ---
 

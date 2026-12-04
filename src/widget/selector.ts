@@ -305,7 +305,7 @@ function buildHeadingAnchorSelector(heading: Element, root: ParentNode): string 
     const val = heading.getAttribute(attr)?.trim();
     if (isSafeAttributeForSelector(val) && val.length <= MAX_ANCHOR_VALUE_LENGTH) {
       const sel = `[${attr}="${escapeCssAttrValue(val)}"]`;
-      if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH) {
+      if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH && isUniqueSelector(root, sel, heading)) {
         return sel;
       }
     }
@@ -313,12 +313,14 @@ function buildHeadingAnchorSelector(heading: Element, root: ParentNode): string 
   const id = heading.getAttribute('id')?.trim();
   if (isSafeAttributeForSelector(id) && !isVolatileId(id) && id.length <= MAX_ANCHOR_VALUE_LENGTH) {
     const sel = `#${escapeCssIdent(id)}`;
-    if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH) {
+    if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH && isUniqueSelector(root, sel, heading)) {
       return sel;
     }
   }
   const fallback = buildStableSelector(heading, root);
-  return fallback.length <= MAX_ANCHOR_SELECTOR_LENGTH ? fallback : undefined;
+  return fallback.length <= MAX_ANCHOR_SELECTOR_LENGTH && isUniqueSelector(root, fallback, heading)
+    ? fallback
+    : undefined;
 }
 
 function resolveAriaLabelledByHeading(
@@ -403,10 +405,30 @@ function findDirectChildHeading(container: Element): { element: Element; text: s
   return null;
 }
 
+function pickUniqueAnchor(
+  root: ParentNode,
+  target: Element,
+  candidate: NoteAnchor,
+  selector: string | undefined,
+): NoteAnchor | null {
+  if (
+    selector &&
+    selector.length <= MAX_ANCHOR_SELECTOR_LENGTH &&
+    isUniqueSelector(root, selector, target)
+  ) {
+    return { ...candidate, selector };
+  }
+  return null;
+}
+
 /**
  * Find the nearest stable anchor (self or ancestor) carrying a `data-testid`,
  * non-volatile `id`, `aria-label`, or section heading. Respects `[data-spotnote-mask]`
  * and skips PII-bearing or form-control values.
+ *
+ * Emits `selector` only when `root.querySelectorAll(selector)` resolves uniquely to the
+ * anchor element; otherwise continues trying candidates up the tree and, if none is
+ * unique, returns the nearest anchor without `selector`.
  */
 export function findStableAnchor(
   element: Element,
@@ -415,6 +437,7 @@ export function findStableAnchor(
   const doc = element.ownerDocument;
   let current: Element | null = element;
   let distance = 0;
+  let fallback: NoteAnchor | undefined;
 
   while (current && distance <= MAX_ANCHOR_DISTANCE) {
     const upperTag = current.tagName.toUpperCase();
@@ -429,13 +452,12 @@ export function findStableAnchor(
         const val = current.getAttribute(attr)?.trim();
         if (isSafeAttributeForSelector(val) && val.length <= MAX_ANCHOR_VALUE_LENGTH) {
           const sel = `[${attr}="${escapeCssAttrValue(val)}"]`;
-          return {
-            kind: 'testId',
-            tag,
-            value: val,
-            ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
-            distance,
-          };
+          const candidate: NoteAnchor = { kind: 'testId', tag, value: val, distance };
+          const unique = pickUniqueAnchor(root, current, candidate, sel);
+          if (unique) {
+            return unique;
+          }
+          fallback ??= candidate;
         }
       }
 
@@ -446,13 +468,12 @@ export function findStableAnchor(
         id.length <= MAX_ANCHOR_VALUE_LENGTH
       ) {
         const sel = `#${escapeCssIdent(id)}`;
-        return {
-          kind: 'id',
-          tag,
-          value: id,
-          ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
-          distance,
-        };
+        const candidate: NoteAnchor = { kind: 'id', tag, value: id, distance };
+        const unique = pickUniqueAnchor(root, current, candidate, sel);
+        if (unique) {
+          return unique;
+        }
+        fallback ??= candidate;
       }
 
       if (!isFormFieldElement(current)) {
@@ -465,13 +486,12 @@ export function findStableAnchor(
             sanitized.length <= MAX_ANCHOR_VALUE_LENGTH
           ) {
             const sel = `${tag}[aria-label="${escapeCssAttrValue(sanitized)}"]`;
-            return {
-              kind: 'ariaLabel',
-              tag,
-              value: sanitized,
-              ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
-              distance,
-            };
+            const candidate: NoteAnchor = { kind: 'ariaLabel', tag, value: sanitized, distance };
+            const unique = pickUniqueAnchor(root, current, candidate, sel);
+            if (unique) {
+              return unique;
+            }
+            fallback ??= candidate;
           }
         }
       }
@@ -481,26 +501,27 @@ export function findStableAnchor(
         const text = extractHeadingAnchorText(current);
         if (text) {
           const sel = buildHeadingAnchorSelector(current, root);
-          return {
-            kind: 'heading',
-            tag,
-            value: text,
-            ...(sel ? { selector: sel } : {}),
-            distance,
-          };
+          const candidate: NoteAnchor = { kind: 'heading', tag, value: text, distance };
+          if (sel) {
+            return { ...candidate, selector: sel };
+          }
+          fallback ??= candidate;
         }
       }
 
       const labelledBy = resolveAriaLabelledByHeading(current, doc);
       if (labelledBy) {
         const sel = buildHeadingAnchorSelector(labelledBy.element, root);
-        return {
+        const candidate: NoteAnchor = {
           kind: 'heading',
           tag: labelledBy.element.tagName.toLowerCase(),
           value: labelledBy.text,
-          ...(sel ? { selector: sel } : {}),
           distance,
         };
+        if (sel) {
+          return { ...candidate, selector: sel };
+        }
+        fallback ??= candidate;
       }
 
       const sectionHeading = isSectionContainer(current)
@@ -508,13 +529,16 @@ export function findStableAnchor(
         : findDirectChildHeading(current);
       if (sectionHeading) {
         const sel = buildHeadingAnchorSelector(sectionHeading.element, root);
-        return {
+        const candidate: NoteAnchor = {
           kind: 'heading',
           tag: sectionHeading.element.tagName.toLowerCase(),
           value: sectionHeading.text,
-          ...(sel ? { selector: sel } : {}),
           distance,
         };
+        if (sel) {
+          return { ...candidate, selector: sel };
+        }
+        fallback ??= candidate;
       }
     }
 
@@ -522,5 +546,5 @@ export function findStableAnchor(
     distance += 1;
   }
 
-  return undefined;
+  return fallback;
 }

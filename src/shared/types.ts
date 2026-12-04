@@ -48,7 +48,7 @@ export interface NoteAnchor {
   tag: string;
   /** Short sanitized identifier or heading text for the matched anchor. */
   value: string;
-  /** Optional CSS selector targeting the anchor element. */
+  /** Optional unique CSS selector targeting the anchor element (omitted when non-unique). */
   selector?: string;
   /** Number of ancestor steps from the target element to the anchor (0 = self or own section heading). */
   distance: number;

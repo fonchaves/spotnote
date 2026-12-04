@@ -297,4 +297,100 @@ describe('buildStableSelector & buildDomPath', () => {
       distance: 2,
     });
   });
+
+  it('only emits anchor.selector when unique, falling back up the tree or omitting selector when none is unique', () => {
+    // 1. Repeated data-testid cards inside a unique id container -> skips repeated card testId and uses unique id
+    const { doc: cardsDoc } = setupDom(`
+      <section id="orders-list">
+        <article data-testid="order-card"><button>View</button></article>
+        <article data-testid="order-card"><button>View</button></article>
+      </section>
+    `);
+    const secondCardBtn = must(cardsDoc.querySelectorAll('button')[1]);
+    assert.deepEqual(findStableAnchor(secondCardBtn, cardsDoc), {
+      kind: 'id',
+      tag: 'section',
+      value: 'orders-list',
+      selector: '#orders-list',
+      distance: 2,
+    });
+
+    // 2. Repeated data-testid cards with no unique ancestor -> preserves nearest anchor metadata without selector
+    const { doc: noUniqueDoc } = setupDom(`
+      <main>
+        <article data-testid="order-card"><button>View</button></article>
+        <article data-testid="order-card"><button>View</button></article>
+      </main>
+    `);
+    const secondOrphanCardBtn = must(noUniqueDoc.querySelectorAll('button')[1]);
+    const nonUniqueCardAnchor = findStableAnchor(secondOrphanCardBtn, noUniqueDoc);
+    assert.deepEqual(nonUniqueCardAnchor, {
+      kind: 'testId',
+      tag: 'article',
+      value: 'order-card',
+      distance: 1,
+    });
+    assert.equal('selector' in (nonUniqueCardAnchor ?? {}), false);
+
+    // 3. Repeated aria-labels -> falls back to unique id ancestor, or omits selector if none is unique
+    const { doc: ariaDoc } = setupDom(`
+      <div id="toolbar-primary">
+        <button aria-label="Edit"><span>Icon 1</span></button>
+        <button aria-label="Edit"><span>Icon 2</span></button>
+      </div>
+      <div>
+        <button aria-label="Delete"><span>Del 1</span></button>
+        <button aria-label="Delete"><span>Del 2</span></button>
+      </div>
+    `);
+    const secondEditIcon = must(ariaDoc.querySelectorAll('#toolbar-primary span')[1]);
+    assert.deepEqual(findStableAnchor(secondEditIcon, ariaDoc), {
+      kind: 'id',
+      tag: 'div',
+      value: 'toolbar-primary',
+      selector: '#toolbar-primary',
+      distance: 2,
+    });
+
+    const secondDeleteIcon = must(ariaDoc.querySelectorAll('button[aria-label="Delete"] span')[1]);
+    const nonUniqueAriaAnchor = findStableAnchor(secondDeleteIcon, ariaDoc);
+    assert.deepEqual(nonUniqueAriaAnchor, {
+      kind: 'ariaLabel',
+      tag: 'button',
+      value: 'Delete',
+      distance: 1,
+    });
+    assert.equal('selector' in (nonUniqueAriaAnchor ?? {}), false);
+
+    // 4. Unique id on the same element as a repeated data-testid -> emits unique id selector
+    const { doc: sameElDoc } = setupDom(`
+      <div data-testid="promo-banner" id="promo-winter">Winter</div>
+      <div data-testid="promo-banner" id="promo-summer">Summer</div>
+    `);
+    const summerBanner = must(sameElDoc.getElementById('promo-summer'));
+    assert.deepEqual(findStableAnchor(summerBanner, sameElDoc), {
+      kind: 'id',
+      tag: 'div',
+      value: 'promo-summer',
+      selector: '#promo-summer',
+      distance: 0,
+    });
+
+    // 5. Heading with repeated data-testid -> does not emit non-unique testId selector
+    const { doc: headingDoc } = setupDom(`
+      <main id="cards-root">
+        <section><h2 data-testid="card-title">First</h2><button>Open</button></section>
+        <section><h2 data-testid="card-title">Second</h2><button>Open</button></section>
+      </main>
+    `);
+    const secondHeading = must(headingDoc.querySelectorAll('h2')[1]);
+    const secondHeadingBtn = must(headingDoc.querySelectorAll('button')[1]);
+    const headingAnchor = findStableAnchor(secondHeadingBtn, headingDoc);
+    assert.equal(headingAnchor?.kind, 'heading');
+    assert.equal(headingAnchor?.value, 'Second');
+    assert.ok(headingAnchor?.selector, 'Expected a unique heading selector');
+    const matchedHeadings = headingDoc.querySelectorAll(headingAnchor.selector);
+    assert.equal(matchedHeadings.length, 1);
+    assert.equal(matchedHeadings[0], secondHeading);
+  });
 });
