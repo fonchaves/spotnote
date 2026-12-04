@@ -1065,6 +1065,64 @@ describe('createSpotnoteServer & createSpotnote', () => {
       plan: 'pro',
       nested: { owner: 'CPF [REDACTED]', tags: ['beta', '[REDACTED]'] },
     });
+
+    // 4. Reapplies schema length and byte bounds when repeated short PII matches expand to [REDACTED]
+    const repeatedEmails125 = Array.from({ length: 18 }, () => 'a@b.co').join(' ');
+    assert.equal(repeatedEmails125.length, 125);
+    const repeatedEmails62 = Array.from({ length: 9 }, () => 'a@b.co').join(' ');
+    assert.equal(repeatedEmails62.length, 62);
+    const repeatedEmails244 = Array.from({ length: 35 }, () => 'a@b.co').join(' ');
+    assert.equal(repeatedEmails244.length, 244);
+
+    const expandingBatch = makeBatchBody();
+    const expNote = expandingBatch.notes[0];
+    assert.ok(expNote);
+    (expNote.context as Record<string, unknown>).anchor = {
+      kind: 'heading',
+      tag: 'h2',
+      value: repeatedEmails125,
+      distance: 1,
+    };
+    (expNote.context as Record<string, unknown>).environment = {
+      htmlData: { 'data-info': repeatedEmails62 },
+    };
+    (expNote.context as Record<string, unknown>).state = [
+      { tag: 'div', distance: 0, attributes: { 'data-state': repeatedEmails62 } },
+    ];
+    (expNote.context as Record<string, unknown>).hostContext = {
+      a: repeatedEmails244,
+      b: repeatedEmails244,
+      c: repeatedEmails244,
+      d: repeatedEmails244,
+      e: repeatedEmails244,
+      f: repeatedEmails244,
+      g: repeatedEmails244,
+      h: repeatedEmails244,
+    };
+
+    const expRes = await server.handler(makeNotesRequest(expandingBatch));
+    assert.equal(expRes.status, 202);
+    const expCtx = capturedCalls[3]?.payload.notes[0]?.context;
+    assert.ok(expCtx?.anchor);
+    assert.ok(expCtx.anchor.value.length <= 128, `anchor.value len=${expCtx.anchor.value.length}`);
+    assert.ok(!expCtx.anchor.value.includes('a@b.co'));
+    assert.ok(
+      (expCtx.environment?.htmlData?.['data-info']?.length ?? 0) <= 64,
+      'htmlData value must remain <= 64 chars after redaction',
+    );
+    assert.ok(
+      (expCtx.state?.[0]?.attributes['data-state']?.length ?? 0) <= 64,
+      'state value must remain <= 64 chars after redaction',
+    );
+    assert.ok(expCtx.hostContext);
+    for (const val of Object.values(expCtx.hostContext)) {
+      assert.equal(typeof val, 'string');
+      assert.ok((val as string).length <= 256);
+    }
+    assert.ok(
+      new TextEncoder().encode(JSON.stringify(expCtx.hostContext)).byteLength <= 2_048,
+      'hostContext must remain <= 2048 UTF-8 bytes after redaction',
+    );
   });
 
   it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {

@@ -29,6 +29,7 @@ import {
   type SpotnoteWebhookPayload,
   UNTRUSTED_DATA_NOTICE,
   type ValidationIssue,
+  type ValidationLimits,
 } from './types.js';
 import { resolveValidationLimits, validateBatchPayload } from './validation.js';
 
@@ -331,49 +332,61 @@ function sanitizeServerRoute(
   return { value: `${pathname}${query}`, strippedQuery: strippedAny };
 }
 
+function redactBounded(value: string, maxLength: number): string {
+  const redacted = redactSensitivePatterns(value);
+  if (redacted.length <= maxLength) {
+    return redacted;
+  }
+  if (maxLength <= 1) {
+    return redacted.slice(0, Math.max(0, maxLength));
+  }
+  return `${redacted.slice(0, maxLength - 1)}…`;
+}
+
 function sanitizeNoteContextForWebhook(
   context: NoteContext,
   allowlist: Set<string> | null,
+  limits: ValidationLimits,
 ): { context: NoteContext; strippedQuery: boolean } {
   const sanitizedUrl = sanitizeServerUrl(context.url, allowlist);
   const sanitizedRoute = sanitizeServerRoute(context.route, allowlist);
   const sanitized: NoteContext = {
     ...context,
-    url: sanitizedUrl.value,
-    route: sanitizedRoute.value,
-    selector: redactSensitivePatterns(context.selector),
-    domPath: redactSensitivePatterns(context.domPath),
-    elementText: redactSensitivePatterns(context.elementText),
-    htmlExcerpt: redactSensitivePatterns(context.htmlExcerpt),
+    url: sanitizedUrl.value.slice(0, limits.maxUrlLength),
+    route: sanitizedRoute.value.slice(0, limits.maxRouteLength),
+    selector: redactBounded(context.selector, limits.maxSelectorLength),
+    domPath: redactBounded(context.domPath, limits.maxDomPathLength),
+    elementText: redactBounded(context.elementText, limits.maxElementTextLength),
+    htmlExcerpt: redactBounded(context.htmlExcerpt, limits.maxHtmlExcerptLength),
   };
   if (sanitized.ariaLabel !== undefined) {
-    sanitized.ariaLabel = redactSensitivePatterns(sanitized.ariaLabel);
+    sanitized.ariaLabel = redactBounded(sanitized.ariaLabel, limits.maxAriaLabelLength);
   }
   if (sanitized.testId !== undefined) {
-    sanitized.testId = redactSensitivePatterns(sanitized.testId);
+    sanitized.testId = redactBounded(sanitized.testId, limits.maxTestIdLength);
   }
   if (sanitized.anchor !== undefined) {
     sanitized.anchor = {
       ...sanitized.anchor,
-      value: redactSensitivePatterns(sanitized.anchor.value),
+      value: redactBounded(sanitized.anchor.value, limits.maxAnchorValueLength),
       ...(sanitized.anchor.selector !== undefined
-        ? { selector: redactSensitivePatterns(sanitized.anchor.selector) }
+        ? { selector: redactBounded(sanitized.anchor.selector, limits.maxSelectorLength) }
         : {}),
     };
   }
   if (sanitized.environment !== undefined) {
     const env = { ...sanitized.environment };
     if (env.lang !== undefined) {
-      env.lang = redactSensitivePatterns(env.lang);
+      env.lang = redactBounded(env.lang, limits.maxLangLength);
     }
     if (env.htmlClass !== undefined) {
-      env.htmlClass = redactSensitivePatterns(env.htmlClass);
+      env.htmlClass = redactBounded(env.htmlClass, limits.maxHtmlClassLength);
     }
     if (env.htmlData !== undefined) {
       const safeData: Record<string, string> = {};
       for (const [k, v] of Object.entries(env.htmlData)) {
         if (!containsSensitivePattern(k)) {
-          safeData[k] = redactSensitivePatterns(v);
+          safeData[k] = redactBounded(v, limits.maxHtmlDataValueLength);
         }
       }
       if (Object.keys(safeData).length > 0) {
@@ -392,17 +405,22 @@ function sanitizeNoteContextForWebhook(
     sanitized.state = sanitized.state.map((entry) => {
       const safeAttrs: Record<string, string> = {};
       for (const [k, v] of Object.entries(entry.attributes)) {
-        safeAttrs[k] = redactSensitivePatterns(v);
+        safeAttrs[k] = redactBounded(v, limits.maxStateValueLength);
       }
       return {
         ...entry,
-        ...(entry.role !== undefined ? { role: redactSensitivePatterns(entry.role) } : {}),
+        ...(entry.role !== undefined
+          ? { role: redactBounded(entry.role, limits.maxRoleLength) }
+          : {}),
         attributes: safeAttrs,
       };
     });
   }
   if (sanitized.hostContext !== undefined) {
-    const safeHostContext = redactHostContext(sanitized.hostContext);
+    const safeHostContext = redactHostContext(sanitized.hostContext, {
+      maxStringLength: limits.maxHostContextStringLength,
+      maxBytes: limits.maxHostContextBytes,
+    });
     if (safeHostContext !== undefined) {
       sanitized.hostContext = safeHostContext;
     } else {
@@ -418,10 +436,11 @@ function sanitizeNoteContextForWebhook(
 function sanitizeNotesForWebhook(
   notes: readonly SpotnoteNote[],
   allowlist: Set<string> | null,
+  limits: ValidationLimits,
 ): { notes: SpotnoteNote[]; strippedQuery: boolean } {
   let strippedQuery = false;
   const sanitizedNotes = notes.map((note) => {
-    const result = sanitizeNoteContextForWebhook(note.context, allowlist);
+    const result = sanitizeNoteContextForWebhook(note.context, allowlist, limits);
     if (result.strippedQuery) {
       strippedQuery = true;
     }
@@ -760,7 +779,11 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     // Defense-in-depth: strip non-allowlisted query/fragment and redact PII server-side
     // so LGPD guarantees hold even if a non-widget client submits directly to /notes.
-    const sanitizedResult = sanitizeNotesForWebhook(validation.data.notes, allowedQueryParams);
+    const sanitizedResult = sanitizeNotesForWebhook(
+      validation.data.notes,
+      allowedQueryParams,
+      limits,
+    );
     const sanitizedNotes = sanitizedResult.notes;
     if (sanitizedResult.strippedQuery && !warnedAboutStrippedQuery) {
       warnedAboutStrippedQuery = true;

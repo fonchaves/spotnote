@@ -239,12 +239,16 @@ export function sanitizeHostContext(
 
 /**
  * Defense-in-depth PII redaction for validated `hostContext` before forwarding to webhook.
- * Redacts all string values and drops any object key matching a sensitive pattern.
+ * Redacts all string values, reapplies string length and total byte limits after redaction
+ * (since `[REDACTED]` can be longer than short matches like `a@b.co`), and drops PII-bearing keys.
  */
-export function redactHostContext(context: SpotnoteHostContext): SpotnoteHostContext | undefined {
+export function redactHostContext(
+  context: SpotnoteHostContext,
+  limits: Pick<HostContextLimits, 'maxStringLength' | 'maxBytes'> = DEFAULT_HOST_CONTEXT_LIMITS,
+): SpotnoteHostContext | undefined {
   const redactValue = (value: SpotnoteJsonValue): SpotnoteJsonValue => {
     if (typeof value === 'string') {
-      return redactSensitivePatterns(value);
+      return truncateToLength(redactSensitivePatterns(value), limits.maxStringLength);
     }
     if (Array.isArray(value)) {
       return value.map((item) => redactValue(item));
@@ -267,7 +271,11 @@ export function redactHostContext(context: SpotnoteHostContext): SpotnoteHostCon
     if (FORBIDDEN_JSON_KEYS.has(k) || containsSensitivePattern(k)) {
       continue;
     }
-    out[k] = redactValue(v);
+    const candidate = redactValue(v);
+    out[k] = candidate;
+    if (utf8ByteLength(JSON.stringify(out)) > limits.maxBytes) {
+      delete out[k];
+    }
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
