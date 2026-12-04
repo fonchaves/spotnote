@@ -12,6 +12,7 @@ import type { EnabledUserRecord, SpotnoteUser } from './types.js';
 
 export const ADMIN_CSP_HEADER =
   "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+export const ADMIN_REFERRER_POLICY = 'same-origin';
 
 const ADMIN_NOTICES: Record<string, { kind: 'ok' | 'error'; text: string }> = {
   enabled: { kind: 'ok', text: 'User enabled for Spotnote.' },
@@ -147,7 +148,7 @@ function adminSecurityHeaders(): Record<string, string> {
     'content-security-policy': ADMIN_CSP_HEADER,
     'x-frame-options': 'DENY',
     'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer',
+    'referrer-policy': ADMIN_REFERRER_POLICY,
     'cache-control': 'no-store',
   };
 }

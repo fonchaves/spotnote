@@ -6,6 +6,7 @@ import { afterEach, describe, it } from 'node:test';
 import { createSpotnote } from '../src/next.js';
 import {
   ADMIN_CSP_HEADER,
+  ADMIN_REFERRER_POLICY,
   CSRF_COOKIE_NAME,
   createSpotnoteServer,
   LATEST_SCHEMA_VERSION,
@@ -416,6 +417,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
     const getRes = await server.handler(new Request('https://beta.my-app.example/api/spotnote/admin'));
     assert.equal(getRes.status, 200);
     assert.equal(getRes.headers.get('content-security-policy'), ADMIN_CSP_HEADER);
+    assert.equal(getRes.headers.get('referrer-policy'), ADMIN_REFERRER_POLICY);
     assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
     assert.equal(getRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(getRes.headers.get('cache-control'), 'no-store');
@@ -551,6 +553,84 @@ describe('createSpotnoteServer & createSpotnote', () => {
     );
     assert.equal(removeRes.status, 303);
     assert.equal(removeRes.headers.get('location'), '/api/spotnote/admin?notice=removed');
+  });
+
+  it('sends Referrer-Policy: same-origin on /admin so browser form POSTs succeed while Origin: null stays rejected', async () => {
+    const { server } = createTestServer({ getUser: () => ADMIN_USER });
+    const adminUrl = 'https://beta.my-app.example/api/spotnote/admin';
+
+    const getRes = await server.handler(new Request(adminUrl));
+    assert.equal(getRes.status, 200);
+    const referrerPolicy = getRes.headers.get('referrer-policy')?.trim().toLowerCase() ?? '';
+
+    const html = await getRes.text();
+    const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(getRes, html);
+
+    // Per the Fetch/HTML spec, a <form method="POST"> from a document with
+    // `Referrer-Policy: no-referrer` sends `Origin: null` and omits `Referer`
+    // even alongside `Sec-Fetch-Site: same-origin`. With `same-origin`, browsers
+    // send the real document Origin and Referer on same-origin form POSTs.
+    const deriveBrowserFormHeaders = (
+      policy: string,
+    ): { origin: string; referer?: string; secFetchSite: string } =>
+      policy === 'no-referrer'
+        ? { origin: 'null', secFetchSite: 'same-origin' }
+        : {
+            origin: new URL(adminUrl).origin,
+            referer: adminUrl,
+            secFetchSite: 'same-origin',
+          };
+
+    assert.equal(referrerPolicy, 'same-origin');
+    const browserHeaders = deriveBrowserFormHeaders(referrerPolicy);
+
+    const formPostRes = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'enable', email: 'alice@my-app.example' },
+        { cookie: cookieHeader, url: adminUrl, ...browserHeaders },
+      ),
+    );
+    assert.equal(formPostRes.status, 303);
+    assert.equal(formPostRes.headers.get('location'), '/api/spotnote/admin?notice=enabled');
+    assert.equal(formPostRes.headers.get('referrer-policy'), 'same-origin');
+
+    // Origin: null must still be rejected even when Sec-Fetch-Site: same-origin is present
+    // (for example, from sandboxed iframes or data: documents).
+    const nullOriginWithSameSite = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'disable', email: 'alice@my-app.example' },
+        {
+          cookie: cookieHeader,
+          url: adminUrl,
+          origin: 'null',
+          secFetchSite: 'same-origin',
+        },
+      ),
+    );
+    assert.equal(nullOriginWithSameSite.status, 403);
+    assert.equal(
+      ((await nullOriginWithSameSite.json()) as { error: { code: string } }).error.code,
+      'CSRF_INVALID',
+    );
+
+    // Real cross-origin form POSTs must still be rejected.
+    const crossOriginPost = await server.handler(
+      makeAdminPost(
+        { _csrf: csrfToken, action: 'disable', email: 'alice@my-app.example' },
+        {
+          cookie: cookieHeader,
+          url: adminUrl,
+          origin: 'https://evil.example',
+          referer: 'https://evil.example/form',
+          secFetchSite: 'cross-site',
+        },
+      ),
+    );
+    assert.equal(crossOriginPost.status, 403);
+    assert.equal(
+      ((await crossOriginPost.json()) as { error: { code: string } }).error.code,
+      'CSRF_INVALID',
+    );
   });
 
   it('enforces per-user rate limit and supports pluggable stores on /notes', async () => {

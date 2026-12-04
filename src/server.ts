@@ -1,4 +1,4 @@
-export { ADMIN_CSP_HEADER } from './server/admin.js';
+export { ADMIN_CSP_HEADER, ADMIN_REFERRER_POLICY } from './server/admin.js';
 export { CSRF_COOKIE_NAME, CSRF_FORM_FIELD, verifySameOrigin } from './server/csrf.js';
 export { createSpotnoteServer } from './server/handler.js';
 export { MemoryRateLimitStore, type MemoryRateLimitStoreOptions } from './server/rate-limit.js';
