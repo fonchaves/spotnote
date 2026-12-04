@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/fonchaves/spotnote/compare/v0.3.0...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* **server:** add optional removeUser helper for user data erasure ([375b781](https://github.com/fonchaves/spotnote/commit/375b781bbe693489e84144eb93550477d28a82cb))
+
+
+### Bug Fixes
+
+* **admin:** prevent users table from overflowing card on narrow viewports ([979304d](https://github.com/fonchaves/spotnote/commit/979304d7847600370a593ce4766256f63e9742d0))
+* **admin:** send same-origin Referrer-Policy on admin responses ([d8994e5](https://github.com/fonchaves/spotnote/commit/d8994e5058621f051807b785a858f51643f7f74b))
+
 ## [0.3.0](https://github.com/fonchaves/spotnote/compare/v0.2.1...v0.3.0) (2026-12-03)
 
 
