@@ -1,7 +1,11 @@
 import { createSpotnoteServer } from './server/handler.js';
+import { removeUser } from './server/store.js';
 import type {
   GetUserFn,
+  RemoveSpotnoteUserOptions,
+  RemoveSpotnoteUserResult,
   SpotnoteNextRoute,
+  SpotnoteRemoveUserInput,
   SpotnoteServerOptions,
   SpotnoteUser,
 } from './server/types.js';
@@ -15,8 +19,17 @@ import type {
  * (`SPOTNOTE_WEBHOOK_URL`).
  */
 export function createSpotnote(options: SpotnoteServerOptions): SpotnoteNextRoute {
-  const { GET, POST, close } = createSpotnoteServer(options);
-  return { GET, POST, close };
+  const { GET, POST, removeUser: removeInstanceUser, close } = createSpotnoteServer(options);
+  return { GET, POST, removeUser: removeInstanceUser, close };
 }
 
-export type { GetUserFn, SpotnoteNextRoute, SpotnoteServerOptions, SpotnoteUser };
+export type {
+  GetUserFn,
+  RemoveSpotnoteUserOptions,
+  RemoveSpotnoteUserResult,
+  SpotnoteNextRoute,
+  SpotnoteRemoveUserInput,
+  SpotnoteServerOptions,
+  SpotnoteUser,
+};
+export { removeUser };

@@ -99,6 +99,7 @@ export interface RateLimitStore {
     key: string,
     options: RateLimitConsumeOptions,
   ): RateLimitResult | Promise<RateLimitResult>;
+  delete?(key: string): boolean | Promise<boolean> | Promise<void> | undefined;
 }
 
 export interface ValidationLimits {
@@ -171,9 +172,40 @@ export interface SpotnoteServerOptions {
   onWarn?: (message: string) => void;
 }
 
+export interface SpotnoteRemoveUserInput {
+  /** User email address to erase from Spotnote's SQLite store for this project. */
+  email?: string;
+  /** Optional host user ID whose rate-limit state should also be cleared. */
+  userId?: string;
+}
+
+export interface RemoveSpotnoteUserOptions extends SpotnoteRemoveUserInput {
+  /** Project identifier. Defaults to `process.env.SPOTNOTE_PROJECT`. */
+  project?: string;
+  /** SQLite file path. Defaults to `process.env.SPOTNOTE_DB_PATH`. */
+  dbPath?: string;
+  onWarn?: (message: string) => void;
+}
+
+export interface RemoveSpotnoteUserResult {
+  /** True if any stored record or rate-limit entry for this user was deleted or scrubbed. */
+  removed: boolean;
+  /** Number of rows deleted from `spotnote_enabled_users`. */
+  deletedEnabledUsers: number;
+  /** Number of rows in `spotnote_enabled_users` whose `updated_by` reference was scrubbed. */
+  scrubbedAuditReferences: number;
+  /** Whether a rate-limit bucket for `userId` was cleared on this server instance. */
+  clearedRateLimit: boolean;
+}
+
 export interface SpotnoteNextRoute {
   GET: (request: Request) => Promise<Response>;
   POST: (request: Request) => Promise<Response>;
+  /**
+   * Optional helper to erase all data Spotnote stores for a user in this project
+   * (enabled-user row, `updated_by` audit references, and in-memory/pluggable rate-limit state).
+   */
+  removeUser: (input: SpotnoteRemoveUserInput) => Promise<RemoveSpotnoteUserResult>;
   close: () => void;
 }
 

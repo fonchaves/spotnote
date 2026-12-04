@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { EnabledUserRecord } from './types.js';
+import type {
+  EnabledUserRecord,
+  RemoveSpotnoteUserOptions,
+  RemoveSpotnoteUserResult,
+} from './types.js';
 
 const EMAIL_PATTERN = /^[^\s@<>(),;:"[\]\\]+@[^\s@<>(),;:"[\]\\]+\.[^\s@<>(),;:"[\]\\]{2,}$/;
 const MAX_EMAIL_LENGTH = 254;
@@ -263,15 +267,37 @@ export class SpotnoteStore {
     };
   }
 
-  removeUser(project: string, email: string): boolean {
+  removeUserData(
+    project: string,
+    email: string,
+  ): { deletedEnabledUsers: number; scrubbedAuditReferences: number } {
     const normalized = normalizeEmail(email);
     if (!normalized) {
-      return false;
+      return { deletedEnabledUsers: 0, scrubbedAuditReferences: 0 };
     }
-    const result = this.db
-      .prepare('DELETE FROM spotnote_enabled_users WHERE project = ? AND email = ?')
-      .run(project, normalized);
-    return Number(result.changes) > 0;
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const deleted = this.db
+        .prepare('DELETE FROM spotnote_enabled_users WHERE project = ? AND email = ?')
+        .run(project, normalized);
+      const scrubbed = this.db
+        .prepare(
+          "UPDATE spotnote_enabled_users SET updated_by = '[removed]' WHERE project = ? AND lower(updated_by) = ?",
+        )
+        .run(project, normalized);
+      this.db.exec('COMMIT;');
+      return {
+        deletedEnabledUsers: Number(deleted.changes),
+        scrubbedAuditReferences: Number(scrubbed.changes),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  removeUser(project: string, email: string): boolean {
+    return this.removeUserData(project, email).deletedEnabledUsers > 0;
   }
 
   close(): void {
@@ -279,5 +305,61 @@ export class SpotnoteStore {
       this.closed = true;
       this.db.close();
     }
+  }
+}
+
+/**
+ * Optional standalone helper to erase all data Spotnote stores for a user in
+ * its SQLite database (`SPOTNOTE_DB_PATH` or `options.dbPath`) for a project.
+ *
+ * Hosts do not have to call this; the `/admin` page's Remove button remains the
+ * default way to remove a user.
+ */
+export async function removeUser(
+  options: RemoveSpotnoteUserOptions,
+): Promise<RemoveSpotnoteUserResult> {
+  const project = (options.project ?? process.env.SPOTNOTE_PROJECT ?? '').trim();
+  if (!project) {
+    throw new Error('Spotnote project name is required to remove a user.');
+  }
+
+  const dbPath = (options.dbPath ?? process.env.SPOTNOTE_DB_PATH ?? '').trim();
+  if (!dbPath || dbPath === ':memory:') {
+    const warn = options.onWarn ?? ((msg: string) => console.warn(msg));
+    warn(
+      '[spotnote] SPOTNOTE_DB_PATH is not set; standalone removeUser() cannot access an in-memory SQLite database. Call removeUser() on your createSpotnote() / createSpotnoteServer() instance instead.',
+    );
+    return {
+      removed: false,
+      deletedEnabledUsers: 0,
+      scrubbedAuditReferences: 0,
+      clearedRateLimit: false,
+    };
+  }
+
+  const rawEmail = options.email?.trim() ?? '';
+  if (!rawEmail || !existsSync(dbPath)) {
+    return {
+      removed: false,
+      deletedEnabledUsers: 0,
+      scrubbedAuditReferences: 0,
+      clearedRateLimit: false,
+    };
+  }
+
+  const store = new SpotnoteStore({ dbPath, onWarn: options.onWarn });
+  try {
+    const { deletedEnabledUsers, scrubbedAuditReferences } = store.removeUserData(
+      project,
+      rawEmail,
+    );
+    return {
+      removed: deletedEnabledUsers > 0 || scrubbedAuditReferences > 0,
+      deletedEnabledUsers,
+      scrubbedAuditReferences,
+      clearedRateLimit: false,
+    };
+  } finally {
+    store.close();
   }
 }

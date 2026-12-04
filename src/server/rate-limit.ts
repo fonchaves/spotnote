@@ -72,6 +72,10 @@ export class MemoryRateLimitStore implements RateLimitStore {
     };
   }
 
+  delete(key: string): boolean {
+    return this.buckets.delete(key);
+  }
+
   clear(): void {
     this.buckets.clear();
   }

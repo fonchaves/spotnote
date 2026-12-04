@@ -5,6 +5,7 @@ export { MemoryRateLimitStore, type MemoryRateLimitStoreOptions } from './server
 export {
   LATEST_SCHEMA_VERSION,
   normalizeEmail,
+  removeUser,
   SpotnoteStore,
   type SpotnoteStoreOptions,
 } from './server/store.js';
@@ -16,6 +17,8 @@ export {
   type RateLimitConsumeOptions,
   type RateLimitResult,
   type RateLimitStore,
+  type RemoveSpotnoteUserOptions,
+  type RemoveSpotnoteUserResult,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
   type SpotnoteErrorBody,
@@ -24,6 +27,7 @@ export {
   type SpotnoteNextRoute,
   type SpotnoteNote,
   type SpotnoteRateLimitConfig,
+  type SpotnoteRemoveUserInput,
   type SpotnoteServer,
   type SpotnoteServerOptions,
   type SpotnoteStatusResponse,

@@ -41,4 +41,20 @@ describe('MemoryRateLimitStore', () => {
     store.consume('user-c', { limit: 5, windowMs: 1_000, now: 300 });
     assert.equal(store.size, 2);
   });
+
+  it('deletes individual user rate-limit buckets', () => {
+    const store = new MemoryRateLimitStore();
+    store.consume('proj:usr_1', { limit: 1, windowMs: 60_000, now: 1_000 });
+    assert.equal(
+      store.consume('proj:usr_1', { limit: 1, windowMs: 60_000, now: 1_100 }).allowed,
+      false,
+    );
+
+    assert.equal(store.delete('proj:usr_1'), true);
+    assert.equal(store.delete('proj:usr_1'), false);
+    assert.equal(
+      store.consume('proj:usr_1', { limit: 1, windowMs: 60_000, now: 1_200 }).allowed,
+      true,
+    );
+  });
 });

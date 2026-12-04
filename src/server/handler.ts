@@ -13,11 +13,13 @@ import { normalizeEmail, SpotnoteStore } from './store.js';
 import {
   type NoteContext,
   type RateLimitResult,
+  type RemoveSpotnoteUserResult,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteErrorBody,
   type SpotnoteErrorCode,
   type SpotnoteErrorContext,
   type SpotnoteNote,
+  type SpotnoteRemoveUserInput,
   type SpotnoteServer,
   type SpotnoteServerOptions,
   type SpotnoteStatusResponse,
@@ -957,6 +959,36 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     return handler(request);
   }
 
+  async function removeUser(input: SpotnoteRemoveUserInput): Promise<RemoveSpotnoteUserResult> {
+    const project = resolveProjectName();
+    if (!project) {
+      throw new Error('Spotnote project name is required to remove a user.');
+    }
+
+    let deletedEnabledUsers = 0;
+    let scrubbedAuditReferences = 0;
+    const rawEmail = input.email?.trim() ?? '';
+    if (rawEmail) {
+      const storeResult = getStore().removeUserData(project, rawEmail);
+      deletedEnabledUsers = storeResult.deletedEnabledUsers;
+      scrubbedAuditReferences = storeResult.scrubbedAuditReferences;
+    }
+
+    let clearedRateLimit = false;
+    const trimmedUserId = input.userId?.trim() ?? '';
+    if (trimmedUserId && typeof rateLimitStore.delete === 'function') {
+      const deleted = await rateLimitStore.delete(`${project}:${trimmedUserId}`);
+      clearedRateLimit = deleted === undefined ? true : Boolean(deleted);
+    }
+
+    return {
+      removed: deletedEnabledUsers > 0 || scrubbedAuditReferences > 0 || clearedRateLimit,
+      deletedEnabledUsers,
+      scrubbedAuditReferences,
+      clearedRateLimit,
+    };
+  }
+
   function close(): void {
     if (storeInstance) {
       storeInstance.close();
@@ -968,6 +1000,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     handler,
     GET: routeHandler,
     POST: routeHandler,
+    removeUser,
     close,
   };
 }

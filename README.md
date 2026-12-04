@@ -140,6 +140,30 @@ Removing Spotnote from a host app takes the same small footprint:
 
 No host app database migrations, tables, or `data-spotnote-mask` edits need to be unwound.
 
+### Removing a user's data
+
+Spotnote only stores enabled/disabled user emails (and `updated_by` audit references) in its own SQLite database; note payloads are forwarded directly to the webhook and never persisted in SQLite. You can remove a user's Spotnote data in two ways:
+
+1. **Admin page (default):** Visit `/api/spotnote/admin` and click **Remove** next to the user. Hosts do not need any extra code for this.
+2. **Optional programmatic erasure (`removeUser`):** If your host app has an automated account-deletion flow, you can optionally call `removeUser` to delete the user's SQLite row, scrub their email from `updated_by` audit references for the project, and (on a server instance) clear any in-memory or pluggable rate-limit entry for `userId`:
+
+```ts
+// Option A: standalone export (reads SPOTNOTE_DB_PATH and optional SPOTNOTE_PROJECT)
+import { removeUser } from '@fonchaves/spotnote/next'; // or '@fonchaves/spotnote/server'
+
+await removeUser({
+  project: 'my-app',
+  email: deletedUser.email,
+});
+
+// Option B: method on the object returned by createSpotnote() / createSpotnoteServer()
+// (also clears the instance's rate-limit entry when userId is provided)
+await spotnote.removeUser({
+  email: deletedUser.email,
+  userId: deletedUser.id,
+});
+```
+
 ---
 
 ## Framework-Agnostic Usage (Non-Next.js)
@@ -184,6 +208,7 @@ When `base-path` is set (without `endpoint`), `<spotnote-widget>` checks `GET <b
   - Long free-text blocks (> 80 characters) and cumulative text exceeding the `htmlExcerpt` text budget (160 characters) are replaced with `[REDACTED]`, keeping only short static UI labels.
   - Captured `htmlExcerpt` keeps only a strict structural attribute allowlist (`id`, `class`, `role`, `type`, `name`, `for`, `data-testid*`, plus sanitized `aria-label`/`aria-labelledby` and credential/query/fragment-stripped `href`/`src` on non-form, non-masked elements).
 - **Optional explicit masking (`data-spotnote-mask`):** Pattern and length heuristics cannot distinguish short unpatterned personal text (such as person names, short addresses, or currency amounts) from static UI labels. Place `data-spotnote-mask` on tables, cards, or lists displaying people or customer records to redact their entire subtree and attributes unconditionally.
+- **User data erasure:** Spotnote persists only enabled/disabled user emails (and `updated_by` audit references) in its own SQLite file. Admins can erase a user at any time via the **Remove** button on `/api/spotnote/admin` (the default, requiring zero host code), or hosts can optionally call `removeUser` from `@fonchaves/spotnote/next` / `@fonchaves/spotnote/server` (or `spotnote.removeUser({ email, userId })` on the `createSpotnote` / `createSpotnoteServer` instance) during account deletion. See [Removing a user's data](#removing-a-users-data).
 
 ---
 

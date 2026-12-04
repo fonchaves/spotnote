@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { createSpotnote } from '../src/next.js';
+import { createSpotnote, removeUser as removeNextUser } from '../src/next.js';
 import {
   ADMIN_CSP_HEADER,
   ADMIN_REFERRER_POLICY,
@@ -11,6 +11,7 @@ import {
   createSpotnoteServer,
   LATEST_SCHEMA_VERSION,
   type RateLimitStore,
+  removeUser,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteServer,
   type SpotnoteServerOptions,
@@ -1043,6 +1044,187 @@ describe('createSpotnoteServer & createSpotnote', () => {
       assert.equal(autoUnknown.status, 404);
     } finally {
       autoDerivedRoute.close();
+    }
+  });
+
+  it('erases user data via instance removeUser() (SQLite row, audit references, and rate-limit state)', async () => {
+    const dbPath = makeTempDbPath();
+    const { server } = createTestServer({
+      project: 'my-app',
+      dbPath,
+      getUser: (req) => (req.headers.get('x-role') === 'admin' ? ADMIN_USER : REGULAR_USER),
+      rateLimit: { limit: 1, windowMs: 60_000 },
+    });
+
+    // Admin enables both themselves and Alice, and another project also has Alice enabled.
+    await enableEmailViaAdmin(server, ADMIN_USER.email, { 'x-role': 'admin' });
+    await enableEmailViaAdmin(server, REGULAR_USER.email, { 'x-role': 'admin' });
+
+    const otherProject = createTestServer({
+      project: 'other-app',
+      dbPath,
+      getUser: () => ADMIN_USER,
+    });
+    await enableEmailViaAdmin(otherProject.server, REGULAR_USER.email);
+
+    // Alice exhausts her rate limit on /notes.
+    const firstNote = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(firstNote.status, 202);
+    const limitedNote = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(limitedNote.status, 429);
+
+    // Erase Alice via instance removeUser({ email, userId }) (case-insensitive email).
+    const aliceRemoved = await server.removeUser({
+      email: 'ALICE@MY-APP.EXAMPLE',
+      userId: REGULAR_USER.id,
+    });
+    assert.deepEqual(aliceRemoved, {
+      removed: true,
+      deletedEnabledUsers: 1,
+      scrubbedAuditReferences: 0,
+      clearedRateLimit: true,
+    });
+
+    // Alice is no longer enabled in my-app, but remains enabled in other-app.
+    const statusAfter = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/status'),
+    );
+    assert.deepEqual(await statusAfter.json(), { enabled: false });
+
+    const verifyStore = new SpotnoteStore({ dbPath });
+    try {
+      assert.equal(verifyStore.isUserEnabled('my-app', REGULAR_USER.email), false);
+      assert.equal(verifyStore.isUserEnabled('other-app', REGULAR_USER.email), true);
+    } finally {
+      verifyStore.close();
+    }
+
+    // Re-enabling Alice proves her rate-limit bucket was cleared (immediately allowed again).
+    await enableEmailViaAdmin(server, REGULAR_USER.email, { 'x-role': 'admin' });
+    const postResetNote = await server.handler(makeNotesRequest(makeBatchBody()));
+    assert.equal(postResetNote.status, 202);
+
+    // Erasing the admin user removes their row AND scrubs their email from updated_by on Alice's row.
+    const adminRemoved = await server.removeUser({ email: ADMIN_USER.email });
+    assert.deepEqual(adminRemoved, {
+      removed: true,
+      deletedEnabledUsers: 1,
+      scrubbedAuditReferences: 1,
+      clearedRateLimit: false,
+    });
+
+    const verifyAfterAdmin = new SpotnoteStore({ dbPath });
+    try {
+      const remaining = verifyAfterAdmin.listUsers('my-app');
+      assert.equal(remaining.length, 1);
+      assert.equal(remaining[0]?.email, REGULAR_USER.email);
+      assert.equal(remaining[0]?.updatedBy, '[removed]');
+    } finally {
+      verifyAfterAdmin.close();
+    }
+
+    // Repeating removal for an unknown/already-removed user is a safe idempotent no-op.
+    const repeat = await server.removeUser({ email: ADMIN_USER.email, userId: ADMIN_USER.id });
+    assert.deepEqual(repeat, {
+      removed: false,
+      deletedEnabledUsers: 0,
+      scrubbedAuditReferences: 0,
+      clearedRateLimit: false,
+    });
+  });
+
+  it('erases user data via standalone removeUser() reading SPOTNOTE_DB_PATH and SPOTNOTE_PROJECT', async () => {
+    const dbPath = makeTempDbPath();
+    const nextRoute = createSpotnote({
+      project: 'my-app',
+      dbPath,
+      webhookUrl: 'https://orca.internal.example/webhooks/my-app',
+      getUser: () => ADMIN_USER,
+    });
+    try {
+      const adminGet = await nextRoute.GET(
+        new Request('https://beta.my-app.example/api/spotnote/admin'),
+      );
+      const { cookieHeader, csrfToken } = extractCsrfFromAdminGet(adminGet, await adminGet.text());
+      const enableRes = await nextRoute.POST(
+        makeAdminPost(
+          { _csrf: csrfToken, action: 'enable', email: REGULAR_USER.email },
+          { cookie: cookieHeader },
+        ),
+      );
+      assert.equal(enableRes.status, 303);
+
+      // Next.js adapter also exposes removeUser on the returned object.
+      assert.equal(typeof nextRoute.removeUser, 'function');
+    } finally {
+      nextRoute.close();
+    }
+
+    const prevDbPath = process.env.SPOTNOTE_DB_PATH;
+    const prevProject = process.env.SPOTNOTE_PROJECT;
+    process.env.SPOTNOTE_DB_PATH = dbPath;
+    process.env.SPOTNOTE_PROJECT = 'my-app';
+
+    try {
+      // Standalone export from @fonchaves/spotnote/server reads env vars automatically.
+      const res = await removeUser({ email: REGULAR_USER.email });
+      assert.deepEqual(res, {
+        removed: true,
+        deletedEnabledUsers: 1,
+        scrubbedAuditReferences: 0,
+        clearedRateLimit: false,
+      });
+
+      // Standalone export from @fonchaves/spotnote/next is the same helper and is idempotent.
+      const res2 = await removeNextUser({ email: REGULAR_USER.email });
+      assert.deepEqual(res2, {
+        removed: false,
+        deletedEnabledUsers: 0,
+        scrubbedAuditReferences: 0,
+        clearedRateLimit: false,
+      });
+
+      // Non-existent SQLite file is a safe no-op and does not create a file on disk.
+      const missingPath = makeTempDbPath();
+      const missingRes = await removeUser({
+        project: 'my-app',
+        email: REGULAR_USER.email,
+        dbPath: missingPath,
+      });
+      assert.deepEqual(missingRes, {
+        removed: false,
+        deletedEnabledUsers: 0,
+        scrubbedAuditReferences: 0,
+        clearedRateLimit: false,
+      });
+      assert.equal(existsSync(missingPath), false);
+
+      // Missing SPOTNOTE_DB_PATH warns and returns removed: false.
+      delete process.env.SPOTNOTE_DB_PATH;
+      const warnings: string[] = [];
+      const noDbRes = await removeUser({
+        project: 'my-app',
+        email: REGULAR_USER.email,
+        onWarn: (msg) => warnings.push(msg),
+      });
+      assert.equal(noDbRes.removed, false);
+      assert.equal(warnings.length, 1);
+      assert.ok(warnings[0]?.includes('SPOTNOTE_DB_PATH'));
+
+      // Missing project throws.
+      delete process.env.SPOTNOTE_PROJECT;
+      await assert.rejects(() => removeUser({ email: REGULAR_USER.email }), /project/i);
+    } finally {
+      if (prevDbPath !== undefined) {
+        process.env.SPOTNOTE_DB_PATH = prevDbPath;
+      } else {
+        delete process.env.SPOTNOTE_DB_PATH;
+      }
+      if (prevProject !== undefined) {
+        process.env.SPOTNOTE_PROJECT = prevProject;
+      } else {
+        delete process.env.SPOTNOTE_PROJECT;
+      }
     }
   });
 });
