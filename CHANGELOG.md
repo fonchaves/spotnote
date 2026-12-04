@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/fonchaves/spotnote/compare/v0.5.0...v0.6.0) (2026-12-04)
+
+
+### Features
+
+* bump payload schema to v2 and capture nearest stable anchor ([d53c9c3](https://github.com/fonchaves/spotnote/commit/d53c9c3ac81440a6a12a992d73733d9754ffbc5c))
+* capture generic browser environment, UI state, and optional host getContext ([be416a2](https://github.com/fonchaves/spotnote/commit/be416a24b7fb612ada29750d0d341ca2d996683f))
+
+
+### Bug Fixes
+
+* redact split inline PII before separators and cap URLs at component boundaries ([7367b2a](https://github.com/fonchaves/spotnote/commit/7367b2a35d723bf216efde1cabaf465dd55d70c2))
+* **server:** reapply schema length and byte limits after PII redaction ([7c1fc7b](https://github.com/fonchaves/spotnote/commit/7c1fc7b095e927c6c3742abdd072e715e862b84e))
+* **widget:** check raw pre-separator text across block and br boundaries for PII ([c1e6896](https://github.com/fonchaves/spotnote/commit/c1e68962452818a08a7b90c15eb4ebb926b1996e))
+* **widget:** only emit unique anchor selectors ([273e23f](https://github.com/fonchaves/spotnote/commit/273e23f25f57544f1068c7a1c5a507d80d5901cf))
+* **widget:** preserve spaces between text nodes in captured elementText ([2df7b0b](https://github.com/fonchaves/spotnote/commit/2df7b0b043f542f3ad7e11625bdd409787d2b598))
+
 ## [0.5.0](https://github.com/fonchaves/spotnote/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
