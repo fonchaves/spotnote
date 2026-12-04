@@ -205,6 +205,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _pinRafId: number | null = null;
   private _routeRafId: number | null = null;
   private _rendered = false;
+  private _upgrading = false;
 
   // Shadow DOM references
   private _styleEl: HTMLStyleElement | null = null;
@@ -437,21 +438,26 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   connectedCallback(): void {
-    this.upgradeProperty('endpoint');
-    this.upgradeProperty('basePath');
-    this.upgradeProperty('build');
-    this.upgradeProperty('locale');
-    this.upgradeProperty('storageKey');
-    this.upgradeProperty('position');
-    this.upgradeProperty('theme');
-    this.upgradeProperty('disabled');
-    this.upgradeProperty('nonce');
-    this.upgradeProperty('labels');
-    this.upgradeProperty('allowedQueryParams');
-    this.upgradeProperty('headers');
-    this.upgradeProperty('credentials');
-    this.upgradeProperty('fetchImpl');
-    this.upgradeProperty('storage');
+    this._upgrading = true;
+    try {
+      this.upgradeProperty('storage');
+      this.upgradeProperty('headers');
+      this.upgradeProperty('credentials');
+      this.upgradeProperty('fetchImpl');
+      this.upgradeProperty('allowedQueryParams');
+      this.upgradeProperty('labels');
+      this.upgradeProperty('endpoint');
+      this.upgradeProperty('basePath');
+      this.upgradeProperty('build');
+      this.upgradeProperty('locale');
+      this.upgradeProperty('storageKey');
+      this.upgradeProperty('position');
+      this.upgradeProperty('theme');
+      this.upgradeProperty('disabled');
+      this.upgradeProperty('nonce');
+    } finally {
+      this._upgrading = false;
+    }
 
     if (this.shouldCheckServerStatus()) {
       this._statusGateState = 'pending';
@@ -481,6 +487,9 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   attributeChangedCallback(name: string): void {
+    if (this._upgrading) {
+      return;
+    }
     if (name === 'base-path' || name === 'endpoint') {
       if (this.isConnected) {
         if (this.shouldCheckServerStatus()) {

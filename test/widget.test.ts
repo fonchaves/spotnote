@@ -1072,5 +1072,38 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
 
     const inspectBtn = el.shadowRoot?.querySelector('[data-spotnote-action="inspect"]');
     assert.equal(inspectBtn?.textContent, 'PreUpgraded');
+
+    // Regression: pre-upgrade own `endpoint` + custom `storage` must not read global localStorage
+    domEnv.win.localStorage.setItem(
+      'spotnote:failed-batch',
+      JSON.stringify({
+        schemaVersion: '1',
+        failedAt: '2026-01-01T00:00:00.000Z',
+        notes: [
+          {
+            id: 'stale-global',
+            text: 'should not leak',
+            capturedAt: '2026-01-01T00:00:00.000Z',
+            context: {
+              tag: 'button',
+              route: '/dashboard',
+              url: 'https://beta.example.com/dashboard',
+              selector: '#btn',
+              domPath: 'body > button',
+              boundingBox: { x: 0, y: 0, width: 10, height: 10 },
+              viewport: { width: 1280, height: 800 },
+            },
+          },
+        ],
+      }),
+    );
+    const directTag = `spotnote-widget-upgrade-direct-${Math.random().toString(36).slice(2, 8)}`;
+    const directEl = domEnv.win.document.createElement(directTag);
+    const directPre = directEl as unknown as { endpoint?: string; storage?: Storage };
+    directPre.endpoint = '/api/spotnote/notes';
+    directPre.storage = customStorage;
+    domEnv.win.document.body.appendChild(directEl);
+    mod.registerSpotnoteWidget(directTag);
+    assert.equal((directEl as unknown as SpotnoteWidget).notes.length, 0);
   });
 });
