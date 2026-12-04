@@ -869,12 +869,49 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
 
       const fallbackStyle = withNonceEl.shadowRoot?.querySelector('style');
       assert.ok(fallbackStyle, 'Expected fallback <style> element');
+      assert.equal((fallbackStyle as unknown as { nonce?: string }).nonce, 'csp-nonce-123');
       assert.equal(fallbackStyle.getAttribute('nonce'), 'csp-nonce-123');
       assert.ok(fallbackStyle.textContent?.includes('.sn-dock'));
 
-      // Updating nonce property updates the fallback <style> attribute
+      // Updating nonce property updates the fallback <style> IDL property and attribute
       (withNonceEl as unknown as SpotnoteWidget).nonce = 'csp-nonce-456';
+      assert.equal((fallbackStyle as unknown as { nonce?: string }).nonce, 'csp-nonce-456');
       assert.equal(fallbackStyle.getAttribute('nonce'), 'csp-nonce-456');
+
+      // Simulates browser CSP nonce hiding where getAttribute('nonce') returns '' and HTMLElement.prototype.nonce holds the value
+      const idlDescriptor = Object.getOwnPropertyDescriptor(
+        domEnv.win.HTMLElement.prototype,
+        'nonce',
+      );
+      let hiddenNonce = 'hidden-idl-nonce';
+      Object.defineProperty(domEnv.win.HTMLElement.prototype, 'nonce', {
+        configurable: true,
+        get() {
+          return hiddenNonce;
+        },
+        set(val: string) {
+          hiddenNonce = val;
+        },
+      });
+      try {
+        const hiddenNonceEl = domEnv.win.document.createElement(tagName);
+        hiddenNonceEl.setAttribute('endpoint', '/api/spotnote/notes');
+        hiddenNonceEl.setAttribute('nonce', '');
+        domEnv.win.document.body.appendChild(hiddenNonceEl);
+
+        const hiddenFallbackStyle = hiddenNonceEl.shadowRoot?.querySelector('style');
+        assert.ok(hiddenFallbackStyle);
+        assert.equal(
+          (hiddenFallbackStyle as unknown as { nonce?: string }).nonce,
+          'hidden-idl-nonce',
+        );
+      } finally {
+        if (idlDescriptor) {
+          Object.defineProperty(domEnv.win.HTMLElement.prototype, 'nonce', idlDescriptor);
+        } else {
+          delete (domEnv.win.HTMLElement.prototype as unknown as Record<string, unknown>).nonce;
+        }
+      }
 
       const withoutNonceEl = domEnv.win.document.createElement(tagName);
       withoutNonceEl.setAttribute('endpoint', '/api/spotnote/notes');

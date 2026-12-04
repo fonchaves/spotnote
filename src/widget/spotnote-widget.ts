@@ -314,10 +314,17 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   override get nonce(): string {
+    const idlNonce = typeof super.nonce === 'string' ? super.nonce.trim() : '';
+    if (idlNonce) {
+      return idlNonce;
+    }
     return this.getAttribute('nonce')?.trim() ?? '';
   }
 
   override set nonce(value: string) {
+    if ('nonce' in BaseHTMLElement.prototype) {
+      super.nonce = value;
+    }
     if (value) {
       this.setAttribute('nonce', value);
     } else {
@@ -461,12 +468,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
     if (name === 'nonce') {
       if (this._styleEl) {
-        const value = this.nonce;
-        if (value) {
-          this._styleEl.setAttribute('nonce', value);
-        } else {
-          this._styleEl.removeAttribute('nonce');
-        }
+        this.applyStyleNonce(this._styleEl);
       }
       return;
     }
@@ -901,6 +903,17 @@ export class SpotnoteWidget extends BaseHTMLElement {
     return resolveLabels(this.locale, this._labelsOverride);
   }
 
+  private applyStyleNonce(styleEl: HTMLStyleElement): void {
+    const value = this.nonce;
+    if (value) {
+      styleEl.nonce = value;
+      styleEl.setAttribute('nonce', value);
+    } else {
+      styleEl.nonce = '';
+      styleEl.removeAttribute('nonce');
+    }
+  }
+
   private applyShadowStyles(shadow: ShadowRoot, doc: Document): HTMLStyleElement | null {
     if ('adoptedStyleSheets' in shadow) {
       const sheet = getSharedWidgetStyleSheet(this.getWindow());
@@ -915,9 +928,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     }
 
     const styleEl = doc.createElement('style');
-    if (this.nonce) {
-      styleEl.setAttribute('nonce', this.nonce);
-    }
+    this.applyStyleNonce(styleEl);
     styleEl.textContent = WIDGET_STYLES;
     return styleEl;
   }
