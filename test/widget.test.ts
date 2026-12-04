@@ -1105,5 +1105,14 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     domEnv.win.document.body.appendChild(directEl);
     mod.registerSpotnoteWidget(directTag);
     assert.equal((directEl as unknown as SpotnoteWidget).notes.length, 0);
+
+    // Regression: pre-upgrade `endpoint` attribute + custom `storage` JS property
+    const attrTag = `spotnote-widget-upgrade-attr-${Math.random().toString(36).slice(2, 8)}`;
+    const attrEl = domEnv.win.document.createElement(attrTag);
+    attrEl.setAttribute('endpoint', '/api/spotnote/notes');
+    (attrEl as unknown as { storage?: Storage }).storage = customStorage;
+    domEnv.win.document.body.appendChild(attrEl);
+    mod.registerSpotnoteWidget(attrTag);
+    assert.equal((attrEl as unknown as SpotnoteWidget).notes.length, 0);
   });
 });

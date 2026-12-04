@@ -206,6 +206,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   private _routeRafId: number | null = null;
   private _rendered = false;
   private _upgrading = false;
+  private _hasConnected = false;
 
   // Shadow DOM references
   private _styleEl: HTMLStyleElement | null = null;
@@ -458,6 +459,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
     } finally {
       this._upgrading = false;
     }
+    this._hasConnected = true;
 
     if (this.shouldCheckServerStatus()) {
       this._statusGateState = 'pending';
@@ -469,6 +471,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   disconnectedCallback(): void {
+    this._hasConnected = false;
     this.abortStatusCheck();
     this.exitInspectMode();
     this.detachLayoutListeners();
@@ -487,7 +490,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   attributeChangedCallback(name: string): void {
-    if (this._upgrading) {
+    if (this._upgrading || !this._hasConnected) {
       return;
     }
     if (name === 'base-path' || name === 'endpoint') {
