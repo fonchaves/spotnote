@@ -78,7 +78,7 @@ main {
 }
 h1 { margin: 0 0 0.25rem; font-size: 1.35rem; }
 h2 { margin: 0 0 0.75rem; font-size: 1rem; }
-.meta { color: var(--muted); font-size: 0.875rem; margin: 0 0 1rem; }
+.meta { color: var(--muted); font-size: 0.875rem; margin: 0 0 1rem; overflow-wrap: anywhere; }
 .notice {
   padding: 0.65rem 0.9rem;
   border-radius: 8px;
@@ -117,9 +117,11 @@ h2 { margin: 0 0 0.75rem; font-size: 1rem; }
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-danger { color: var(--danger); border-color: var(--danger); }
 .btn-danger:hover { background: var(--danger); color: #ffffff; }
+.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.cell-email { overflow-wrap: anywhere; }
 .badge {
   display: inline-block;
   padding: 0.15rem 0.5rem;
@@ -132,6 +134,53 @@ th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: u
 .actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .inline-form { display: inline; margin: 0; }
 .empty { color: var(--muted); font-size: 0.9rem; margin: 0; }
+@media (max-width: 600px) {
+  body { padding: 1rem 0.75rem; }
+  .card { padding: 1rem; }
+  table, thead, tbody, tr, td { display: block; width: 100%; }
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  tbody tr {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  tbody tr:last-child { border-bottom: 0; padding-bottom: 0; }
+  tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.3rem 0;
+    border-bottom: 0;
+    text-align: right;
+  }
+  tbody td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    text-align: left;
+    flex-shrink: 0;
+  }
+  tbody td.actions {
+    justify-content: flex-end;
+    padding-top: 0.5rem;
+  }
+  tbody td.actions::before {
+    margin-right: auto;
+  }
+}
 `.trim();
 
 export function escapeHtml(value: string): string {
@@ -176,10 +225,10 @@ function renderUserRow(record: EnabledUserRecord, adminPath: string, csrfToken: 
 
   return `
     <tr>
-      <td>${escapedEmail}</td>
-      <td><span class="${badgeClass}">${badgeLabel}</span></td>
-      <td>${escapedUpdatedAt}</td>
-      <td class="actions">
+      <td class="cell-email" data-label="Email">${escapedEmail}</td>
+      <td data-label="Status"><span class="${badgeClass}">${badgeLabel}</span></td>
+      <td data-label="Updated">${escapedUpdatedAt}</td>
+      <td class="actions" data-label="Actions">
         <form class="inline-form" method="POST" action="${escapedAction}">
           <input type="hidden" name="${CSRF_FORM_FIELD}" value="${escapedCsrf}">
           <input type="hidden" name="action" value="${nextAction}">
@@ -228,19 +277,21 @@ export function renderAdminPage(options: {
   const tableMarkup =
     users.length === 0
       ? '<p class="empty">No users configured for this project yet. Add an email address above to enable Spotnote.</p>'
-      : `<table>
-          <thead>
-            <tr>
-              <th>Email</th>
-              <th>Status</th>
-              <th>Updated</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${users.map((record) => renderUserRow(record, adminPath, csrfToken)).join('\n')}
-          </tbody>
-        </table>`;
+      : `<div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Updated</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${users.map((record) => renderUserRow(record, adminPath, csrfToken)).join('\n')}
+            </tbody>
+          </table>
+        </div>`;
 
   const html = `<!doctype html>
 <html lang="en">

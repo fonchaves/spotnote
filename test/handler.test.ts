@@ -633,6 +633,34 @@ describe('createSpotnoteServer & createSpotnote', () => {
     );
   });
 
+  it('renders a responsive users table inside .table-wrap without inline styles for narrow viewports', async () => {
+    const { server } = createTestServer({ getUser: () => ADMIN_USER });
+    await enableEmailViaAdmin(server, 'very-long-user-email-address@subdomain.example.com');
+
+    const getRes = await server.handler(new Request('https://beta.my-app.example/api/spotnote/admin'));
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers.get('content-security-policy'), ADMIN_CSP_HEADER);
+    const html = await getRes.text();
+
+    assert.ok(!html.includes('<script'), 'Admin HTML must contain zero script tags');
+    assert.ok(!html.includes('style='), 'Admin HTML must contain zero inline style attributes');
+    assert.ok(html.includes('<div class="table-wrap">'));
+    assert.ok(html.includes('data-label="Email"'));
+    assert.ok(html.includes('data-label="Status"'));
+    assert.ok(html.includes('data-label="Updated"'));
+    assert.ok(html.includes('data-label="Actions"'));
+
+    const cssRes = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin/styles.css'),
+    );
+    assert.equal(cssRes.status, 200);
+    const css = await cssRes.text();
+    assert.ok(css.includes('.table-wrap'));
+    assert.ok(css.includes('overflow-x: auto'));
+    assert.ok(css.includes('@media (max-width: 600px)'));
+    assert.ok(css.includes('content: attr(data-label)'));
+  });
+
   it('enforces per-user rate limit and supports pluggable stores on /notes', async () => {
     let currentTime = Date.parse('2026-12-02T02:00:00.000Z');
     const { server } = createTestServer({
