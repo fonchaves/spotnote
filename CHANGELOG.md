@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/fonchaves/spotnote/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **widget:** add theming, offset tokens, es locale, and property upgrade ([7204630](https://github.com/fonchaves/spotnote/commit/720463088525ff5fdc2977f110a632d3cc7a28ac))
+
+
+### Bug Fixes
+
+* **widget:** defer attributeChangedCallback during property upgrade ([cdf6073](https://github.com/fonchaves/spotnote/commit/cdf60730b5fb9be10501eb76dba7597c23c9d1f2))
+* **widget:** guard initial attributeChangedCallback before connectedCallback ([b4583e1](https://github.com/fonchaves/spotnote/commit/b4583e1dcde1c0c0a2db2e733e6d52a7f20909be))
+* **widget:** read and apply nonce via IDL property for CSP hiding ([251c4c1](https://github.com/fonchaves/spotnote/commit/251c4c110ca00f2eb50ecaf15f538eb4e9c991c3))
+* **widget:** use adoptedStyleSheets with nonce fallback for strict CSP ([7fe2562](https://github.com/fonchaves/spotnote/commit/7fe25629d4eff8ab7e0f3d667fa56a742ff32b74))
+
 ## [0.4.0](https://github.com/fonchaves/spotnote/compare/v0.3.0...v0.4.0) (2026-12-04)
 
 
