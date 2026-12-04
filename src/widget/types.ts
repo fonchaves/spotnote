@@ -11,9 +11,11 @@ export {
 
 import type { SPOTNOTE_SCHEMA_VERSION, SpotnoteErrorCode, SpotnoteNote } from '../shared/types.js';
 
-export type SpotnoteLocale = 'pt-BR' | 'en';
+export type SpotnoteLocale = 'pt-BR' | 'en' | 'es';
 
 export type SpotnoteWidgetPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+
+export type SpotnoteTheme = 'light' | 'dark' | 'auto';
 
 export interface SpotnoteLabels {
   inspectButton: string;

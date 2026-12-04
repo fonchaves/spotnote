@@ -154,7 +154,7 @@ describe('<Spotnote /> React component', () => {
     assert.equal(widget.getAttribute('allowed-query-params'), 'tab');
   });
 
-  it('forwards the optional nonce prop to <spotnote-widget>', async () => {
+  it('forwards the optional nonce, theme, locale, and labels props to <spotnote-widget>', async () => {
     const mockFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ enabled: true }), {
         status: 200,
@@ -166,6 +166,9 @@ describe('<Spotnote /> React component', () => {
       root?.render(
         createElement(Spotnote, {
           nonce: 'react-nonce-xyz',
+          theme: 'dark',
+          locale: 'es',
+          labels: { inspectButton: 'Reportar' },
           fetchImpl: mockFetch,
         }),
       );
@@ -177,6 +180,12 @@ describe('<Spotnote /> React component', () => {
     const widget = container.querySelector('spotnote-widget');
     assert.ok(widget, 'Expected <spotnote-widget> to be mounted');
     assert.equal(widget.getAttribute('nonce'), 'react-nonce-xyz');
+    assert.equal(widget.getAttribute('theme'), 'dark');
+    assert.equal(widget.getAttribute('locale'), 'es');
+    const inspectBtn = widget.shadowRoot?.querySelector<HTMLButtonElement>(
+      '[data-spotnote-action="inspect"]',
+    );
+    assert.equal(inspectBtn?.textContent, 'Reportar');
   });
 
   it('skips status check and renders nothing when disabled is true', async () => {

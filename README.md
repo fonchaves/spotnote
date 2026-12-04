@@ -130,6 +130,72 @@ Users for whom `getUser(request)` returns `isAdmin: true` can visit `/api/spotno
 
 ---
 
+## Customization (Theming, Offsets & Strings)
+
+All customization options are optional. With no extra configuration, `<Spotnote />` and `<spotnote-widget>` keep their default bottom-right placement, `pt-BR` copy, and `auto` theme (which follows the user's OS `prefers-color-scheme`).
+
+### Theming (`theme` & CSS Custom Properties)
+
+Set `theme` on `<Spotnote theme="dark" />` or `<spotnote-widget theme="dark">` to `'light'`, `'dark'`, or `'auto'` (default `'auto'`). Under `'auto'`, the widget uses the light palette and switches to the dark palette when `prefers-color-scheme: dark` matches.
+
+Override any color token from outside the Shadow DOM using CSS custom properties on `:root` or `spotnote-widget`:
+
+```css
+spotnote-widget {
+  --spotnote-surface: #18181b;
+  --spotnote-surface-subtle: #27272a;
+  --spotnote-surface-hover: #3f3f46;
+  --spotnote-border: #3f3f46;
+  --spotnote-border-strong: #52525b;
+  --spotnote-text: #fafafa;
+  --spotnote-text-muted: #d4d4d8;
+  --spotnote-accent: #2563eb;
+  --spotnote-accent-hover: #1d4ed8;
+  --spotnote-accent-text: #ffffff;
+  --spotnote-dock-bg: #fafafa;
+  --spotnote-dock-bg-hover: #e4e4e7;
+  --spotnote-dock-text: #18181b;
+  --spotnote-danger-bg: #450a0a;
+  --spotnote-danger-border: #991b1b;
+  --spotnote-danger-text: #fecaca;
+  --spotnote-danger-accent: #dc2626;
+}
+```
+
+### Offsets & Safe Areas
+
+Dock and panel offsets default to `16px` plus `env(safe-area-inset-*)` on mobile viewports. Override them from outside the Shadow DOM to clear fixed headers, bottom navigation bars, or custom stacking layers:
+
+```css
+@media (max-width: 1024px) {
+  spotnote-widget {
+    --spotnote-offset-x: 16px;
+    --spotnote-offset-y: 80px;
+    --spotnote-z-index: 2147483640;
+  }
+}
+```
+
+### Locales & Custom Strings (`locale` & `labels`)
+
+Built-in locales are `'pt-BR'` (default), `'en'`, and `'es'`. Pass `labels` to override any subset of UI strings (including individual `errorMessages`):
+
+```tsx
+<Spotnote
+  locale="es"
+  labels={{
+    inspectButton: 'Reportar',
+    errorMessages: {
+      NETWORK_ERROR: 'Sin conexión. Inténtalo de nuevo.',
+    },
+  }}
+/>
+```
+
+On `<spotnote-widget>`, `locale="es"` can be set as an attribute and `el.labels = { ... }` as a DOM property.
+
+---
+
 ## Content Security Policy (CSP)
 
 Spotnote works under strict nonce-based CSPs (without `'unsafe-inline'`):

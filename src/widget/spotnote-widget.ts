@@ -18,6 +18,7 @@ import {
   type SpotnoteLabels,
   type SpotnoteLocale,
   type SpotnoteNote,
+  type SpotnoteTheme,
   type SpotnoteWidgetPosition,
 } from './types.js';
 
@@ -30,6 +31,8 @@ const VALID_POSITIONS = new Set<SpotnoteWidgetPosition>([
   'top-right',
   'top-left',
 ]);
+
+const VALID_THEMES = new Set<SpotnoteTheme>(['light', 'dark', 'auto']);
 
 type StyleSheetConstructor = new () => CSSStyleSheet;
 
@@ -168,6 +171,7 @@ export class SpotnoteWidget extends BaseHTMLElement {
       'locale',
       'storage-key',
       'position',
+      'theme',
       'disabled',
       'allowed-query-params',
       'nonce',
@@ -273,7 +277,11 @@ export class SpotnoteWidget extends BaseHTMLElement {
   }
 
   get locale(): SpotnoteLocale {
-    return this.getAttribute('locale') === 'en' ? 'en' : 'pt-BR';
+    const attr = this.getAttribute('locale');
+    if (attr === 'en' || attr === 'es') {
+      return attr;
+    }
+    return 'pt-BR';
   }
 
   set locale(value: SpotnoteLocale) {
@@ -299,6 +307,19 @@ export class SpotnoteWidget extends BaseHTMLElement {
 
   set position(value: SpotnoteWidgetPosition) {
     this.setAttribute('position', value);
+  }
+
+  get theme(): SpotnoteTheme {
+    const attr = this.getAttribute('theme') as SpotnoteTheme | null;
+    return attr && VALID_THEMES.has(attr) ? attr : 'auto';
+  }
+
+  set theme(value: SpotnoteTheme) {
+    if (VALID_THEMES.has(value)) {
+      this.setAttribute('theme', value);
+    } else {
+      this.removeAttribute('theme');
+    }
   }
 
   get disabled(): boolean {
@@ -406,7 +427,32 @@ export class SpotnoteWidget extends BaseHTMLElement {
     return this._inspecting;
   }
 
+  private upgradeProperty(prop: keyof SpotnoteWidget): void {
+    if (Object.hasOwn(this, prop)) {
+      const record = this as unknown as Record<string, unknown>;
+      const value = record[prop];
+      delete record[prop];
+      record[prop] = value;
+    }
+  }
+
   connectedCallback(): void {
+    this.upgradeProperty('endpoint');
+    this.upgradeProperty('basePath');
+    this.upgradeProperty('build');
+    this.upgradeProperty('locale');
+    this.upgradeProperty('storageKey');
+    this.upgradeProperty('position');
+    this.upgradeProperty('theme');
+    this.upgradeProperty('disabled');
+    this.upgradeProperty('nonce');
+    this.upgradeProperty('labels');
+    this.upgradeProperty('allowedQueryParams');
+    this.upgradeProperty('headers');
+    this.upgradeProperty('credentials');
+    this.upgradeProperty('fetchImpl');
+    this.upgradeProperty('storage');
+
     if (this.shouldCheckServerStatus()) {
       this._statusGateState = 'pending';
       void this.checkServerStatus();

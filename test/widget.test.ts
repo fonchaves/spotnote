@@ -924,4 +924,153 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       winWithSheet.CSSStyleSheet = prevSheet;
     }
   });
+
+  it('exposes CSS custom properties for offsets, safe-area-insets, z-index, and light/dark themes', async () => {
+    const { WIDGET_STYLES } = await import('../src/widget/styles.js');
+    const mod = (await import(
+      `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/widget/spotnote-widget.js');
+    const tagName = `spotnote-widget-theme-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+
+    // Offsets, safe-area-insets, and z-index (#17)
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-offset-x, 16px)'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-offset-y, 16px)'));
+    assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-bottom, 0px)'));
+    assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-top, 0px)'));
+    assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-left, 0px)'));
+    assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-right, 0px)'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-z-index, 2147483640)'));
+
+    // Theme tokens and prefers-color-scheme (#18)
+    assert.ok(WIDGET_STYLES.includes(':host([theme="dark"])'));
+    assert.ok(WIDGET_STYLES.includes('@media (prefers-color-scheme: dark)'));
+    assert.ok(WIDGET_STYLES.includes(':host(:not([theme="light"]))'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-surface,'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-border,'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-text,'));
+    assert.ok(WIDGET_STYLES.includes('var(--spotnote-accent,'));
+
+    const el = domEnv.win.document.createElement(tagName);
+    el.setAttribute('endpoint', '/api/spotnote/notes');
+    domEnv.win.document.body.appendChild(el);
+    const widget = el as unknown as SpotnoteWidget;
+
+    assert.equal(widget.theme, 'auto');
+    widget.theme = 'dark';
+    assert.equal(el.getAttribute('theme'), 'dark');
+    assert.equal(widget.theme, 'dark');
+
+    el.setAttribute('theme', 'light');
+    assert.equal(widget.theme, 'light');
+
+    el.setAttribute('theme', 'invalid-value');
+    assert.equal(widget.theme, 'auto');
+  });
+
+  it('supports the es locale and merges partial label overrides', async () => {
+    const { ES_LABELS, resolveLabels } = await import('../src/widget/locales.js');
+    const mod = (await import(
+      `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/widget/spotnote-widget.js');
+    const tagName = `spotnote-widget-es-${Math.random().toString(36).slice(2, 8)}`;
+    mod.registerSpotnoteWidget(tagName);
+
+    const merged = resolveLabels('es', {
+      inspectButton: 'Reportar',
+      errorMessages: { NETWORK_ERROR: 'Sin red' },
+    });
+    assert.equal(merged.inspectButton, 'Reportar');
+    assert.equal(merged.panelTitle, ES_LABELS.panelTitle);
+    assert.equal(merged.errorMessages.NETWORK_ERROR, 'Sin red');
+    assert.equal(merged.errorMessages.UNAUTHORIZED, ES_LABELS.errorMessages.UNAUTHORIZED);
+
+    const el = domEnv.win.document.createElement(tagName);
+    el.setAttribute('endpoint', '/api/spotnote/notes');
+    el.setAttribute('locale', 'es');
+    domEnv.win.document.body.appendChild(el);
+
+    const widget = el as unknown as SpotnoteWidget;
+    assert.equal(widget.locale, 'es');
+    const inspectBtn = el.shadowRoot?.querySelector('[data-spotnote-action="inspect"]');
+    assert.equal(inspectBtn?.textContent, ES_LABELS.inspectButton);
+  });
+
+  it('upgrades pre-existing JS properties set before customElements.define() (#16)', async () => {
+    const mod = (await import(
+      `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
+    )) as typeof import('../src/widget/spotnote-widget.js');
+    const tagName = `spotnote-widget-upgrade-${Math.random().toString(36).slice(2, 8)}`;
+
+    // Create and configure element BEFORE registering the custom element
+    const el = domEnv.win.document.createElement(tagName);
+    const preUpgrade = el as unknown as {
+      headers?: Record<string, string>;
+      credentials?: RequestCredentials;
+      labels?: { inspectButton?: string };
+      allowedQueryParams?: string[];
+      theme?: string;
+      locale?: string;
+      fetchImpl?: typeof fetch;
+      storage?: Storage;
+    };
+
+    const requests: Array<{ url: string; headers: Headers; credentials?: RequestCredentials }> = [];
+    const customFetch: typeof fetch = async (input, init) => {
+      requests.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        credentials: init?.credentials,
+      });
+      return new Response(JSON.stringify({ enabled: true, subject: 'subj_upgrade' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const backingStorage = new Map<string, string>();
+    const customStorage = {
+      get length() {
+        return backingStorage.size;
+      },
+      clear: () => backingStorage.clear(),
+      getItem: (k: string) => backingStorage.get(k) ?? null,
+      key: (i: number) => Array.from(backingStorage.keys())[i] ?? null,
+      removeItem: (k: string) => backingStorage.delete(k),
+      setItem: (k: string, v: string) => backingStorage.set(k, v),
+    } as Storage;
+
+    el.setAttribute('base-path', '/api/spotnote');
+    preUpgrade.headers = { 'x-pre-upgrade': 'yes' };
+    preUpgrade.credentials = 'include';
+    preUpgrade.labels = { inspectButton: 'PreUpgraded' };
+    preUpgrade.allowedQueryParams = ['tab'];
+    preUpgrade.theme = 'dark';
+    preUpgrade.locale = 'es';
+    preUpgrade.fetchImpl = customFetch;
+    preUpgrade.storage = customStorage;
+
+    domEnv.win.document.body.appendChild(el);
+
+    // Now register the custom element, triggering upgrade + connectedCallback()
+    mod.registerSpotnoteWidget(tagName);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.url, '/api/spotnote/status');
+    assert.equal(requests[0]?.headers.get('x-pre-upgrade'), 'yes');
+    assert.equal(requests[0]?.credentials, 'include');
+
+    const widget = el as unknown as SpotnoteWidget;
+    assert.deepEqual(widget.allowedQueryParams, ['tab']);
+    assert.equal(widget.theme, 'dark');
+    assert.equal(el.getAttribute('theme'), 'dark');
+    assert.equal(widget.locale, 'es');
+    assert.equal(widget.storage, customStorage);
+    assert.equal(Object.hasOwn(el, 'headers'), false);
+    assert.equal(Object.hasOwn(el, 'credentials'), false);
+
+    const inspectBtn = el.shadowRoot?.querySelector('[data-spotnote-action="inspect"]');
+    assert.equal(inspectBtn?.textContent, 'PreUpgraded');
+  });
 });

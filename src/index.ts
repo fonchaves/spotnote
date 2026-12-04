@@ -8,7 +8,13 @@ export {
   type SanitizePageUrlOptions,
   sanitizePageUrl,
 } from './widget/capture.js';
-export { EN_LABELS, formatErrorMessage, PT_BR_LABELS, resolveLabels } from './widget/locales.js';
+export {
+  EN_LABELS,
+  ES_LABELS,
+  formatErrorMessage,
+  PT_BR_LABELS,
+  resolveLabels,
+} from './widget/locales.js';
 export {
   containsSensitivePattern,
   createSanitizedClone,
@@ -59,6 +65,7 @@ export {
   type SpotnoteLocale,
   type SpotnoteNote,
   type SpotnoteStatusResponse,
+  type SpotnoteTheme,
   type SpotnoteWidgetPosition,
   type ViewportInfo,
 } from './widget/types.js';

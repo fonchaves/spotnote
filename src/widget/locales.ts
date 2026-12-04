@@ -66,11 +66,44 @@ export const EN_LABELS: SpotnoteLabels = {
   },
 };
 
+export const ES_LABELS: SpotnoteLabels = {
+  inspectButton: 'Anotar',
+  inspectActiveButton: 'Seleccionando...',
+  inspectBanner: 'Haz clic o toca un elemento para anotar (Esc para cancelar)',
+  panelTitle: 'Notas',
+  openListAriaLabel: 'Abrir lista de notas',
+  emptyState: 'Aún no hay notas. Haz clic en "Anotar" y selecciona un elemento.',
+  composerTitle: 'Nueva nota',
+  composerPlaceholder: 'Describe el problema o comentario sobre este elemento...',
+  saveButton: 'Guardar',
+  cancelButton: 'Cancelar',
+  editButton: 'Editar',
+  removeButton: 'Eliminar',
+  locateButton: 'Resaltar',
+  sendButton: 'Enviar',
+  sendingButton: 'Enviando...',
+  retryButton: 'Reintentar',
+  closeButton: 'Cerrar',
+  errorDefault: 'No se pudieron enviar las notas. El lote se guardó localmente para reintentar.',
+  errorMessages: {
+    UNAUTHORIZED: 'Tu sesión expiró o no has iniciado sesión.',
+    FORBIDDEN: 'No tienes permiso para enviar notas en esta aplicación.',
+    RATE_LIMITED: 'Demasiados envíos seguidos. Espera un momento e inténtalo de nuevo.',
+    PAYLOAD_TOO_LARGE: 'El lote de notas supera el tamaño máximo permitido.',
+    VALIDATION_ERROR: 'Una o más notas no son válidas. Revísalas e inténtalo de nuevo.',
+    UPSTREAM_TIMEOUT: 'El servidor tardó demasiado en responder. Inténtalo de nuevo.',
+    UPSTREAM_ERROR: 'No se pudieron reenviar las notas. Inténtalo de nuevo.',
+    SERVICE_UNAVAILABLE: 'Servicio temporalmente no disponible. Inténtalo de nuevo.',
+    NETWORK_ERROR: 'Error de red al enviar las notas. Verifica tu conexión e inténtalo de nuevo.',
+    MISSING_ENDPOINT: 'El endpoint de Spotnote no está configurado.',
+  },
+};
+
 export function resolveLabels(
   locale: SpotnoteLocale,
   overrides?: Partial<SpotnoteLabels>,
 ): SpotnoteLabels {
-  const base = locale === 'en' ? EN_LABELS : PT_BR_LABELS;
+  const base = locale === 'en' ? EN_LABELS : locale === 'es' ? ES_LABELS : PT_BR_LABELS;
   if (!overrides) {
     return base;
   }

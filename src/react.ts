@@ -11,6 +11,7 @@ import type {
   SpotnoteHeadersProvider,
   SpotnoteLabels,
   SpotnoteLocale,
+  SpotnoteTheme,
   SpotnoteWidgetPosition,
 } from './widget/types.js';
 
@@ -19,10 +20,12 @@ export interface SpotnoteProps {
   basePath?: string;
   /** Optional host app build identifier included in submitted batches. */
   build?: string;
-  /** Built-in UI copy locale (`'pt-BR'` or `'en'`). Defaults to `'pt-BR'`. */
+  /** Built-in UI copy locale (`'pt-BR'`, `'en'`, or `'es'`). Defaults to `'pt-BR'`. */
   locale?: SpotnoteLocale;
   /** Floating dock and panel corner. Defaults to `'bottom-right'`. */
   position?: SpotnoteWidgetPosition;
+  /** Color theme (`'light'`, `'dark'`, or `'auto'`). Defaults to `'auto'`. */
+  theme?: SpotnoteTheme;
   /** `localStorage` key prefix used to retain a batch after a failed send. */
   storageKey?: string;
   /**
@@ -63,6 +66,7 @@ export function Spotnote({
   build,
   locale = 'pt-BR',
   position = 'bottom-right',
+  theme = 'auto',
   storageKey,
   allowedQueryParams,
   labels,
@@ -177,6 +181,7 @@ export function Spotnote({
     endpoint: `${normalizedBasePath}/notes`,
     locale,
     position,
+    theme,
     'storage-key': effectiveStorageKey,
   };
   if (build) {
