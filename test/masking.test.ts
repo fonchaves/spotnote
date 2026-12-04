@@ -439,4 +439,36 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
     assert.ok(html.includes(`tel:${REDACTED_PLACEHOLDER}`), html);
     assert.ok(html.length <= 600, `Expected html length <= 600, got ${html.length}`);
   });
+
+  it('inserts readable spaces between sibling and block text nodes in elementText without mutating punctuation', () => {
+    const { doc } = setupDom(`
+      <section id="pace-card" aria-labelledby="home-pace">
+        <div><h2 id="home-pace">Seu ritmo</h2><span>Esta semana</span></div>
+        <div><p>0 <span>de 15 candidaturas</span></p></div>
+        <figure><figcaption>Últimas 8 semanas</figcaption></figure>
+      </section>
+      <div id="flex-row"><span>Status</span><span>Active</span></div>
+      <p id="inline-punct">Save <strong>now</strong>!</p>
+      <p id="inline-parens">Click (<strong>here</strong>).</p>
+      <p id="line-break">Line 1<br />Line 2</p>
+      <div id="masked-card"><h2>Customer</h2><span data-spotnote-mask>Secret</span></div>
+    `);
+
+    const paceText = extractMaskedElementText(must(doc.getElementById('pace-card')));
+    assert.equal(paceText, 'Seu ritmo Esta semana 0 de 15 candidaturas Últimas 8 semanas');
+    assert.ok(!paceText.includes('ritmoEsta'), paceText);
+    assert.ok(!paceText.includes('semana0'), paceText);
+
+    assert.equal(extractMaskedElementText(must(doc.getElementById('flex-row'))), 'Status Active');
+    assert.equal(extractMaskedElementText(must(doc.getElementById('inline-punct'))), 'Save now!');
+    assert.equal(
+      extractMaskedElementText(must(doc.getElementById('inline-parens'))),
+      'Click (here).',
+    );
+    assert.equal(extractMaskedElementText(must(doc.getElementById('line-break'))), 'Line 1 Line 2');
+    assert.equal(
+      extractMaskedElementText(must(doc.getElementById('masked-card'))),
+      `Customer ${REDACTED_PLACEHOLDER}`,
+    );
+  });
 });

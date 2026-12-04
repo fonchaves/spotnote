@@ -82,6 +82,76 @@ const TEXT_NODE_TYPE = 3;
 const COMMENT_NODE_TYPE = 8;
 const ELEMENT_NODE_TYPE = 1;
 
+const NO_LEADING_SPACE_PUNCTUATION = /^[,.;:!?)\]}]/;
+const NO_TRAILING_SPACE_PUNCTUATION = /[([{]$/;
+
+function appendReadableSegment(parts: string[], segment: string, forceBreak: boolean): void {
+  const collapsed = segment.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return;
+  }
+  if (parts.length === 0) {
+    parts.push(collapsed);
+    return;
+  }
+  const prev = parts[parts.length - 1] ?? '';
+  const skipSpace =
+    !forceBreak &&
+    (NO_LEADING_SPACE_PUNCTUATION.test(collapsed) || NO_TRAILING_SPACE_PUNCTUATION.test(prev));
+  parts.push(skipSpace ? collapsed : ` ${collapsed}`);
+}
+
+/**
+ * Extract innerText-style readable text from a DOM subtree (typically a detached
+ * sanitized clone) by inserting spaces across element and `<br>` boundaries so
+ * sibling nodes never concatenate into unreadable run-on words.
+ */
+function extractReadableText(root: Node): string {
+  const parts: string[] = [];
+  let pendingBreak = false;
+
+  const walk = (node: Node): void => {
+    if (node.nodeType === TEXT_NODE_TYPE) {
+      const raw = node.textContent ?? '';
+      if (raw.trim().length > 0) {
+        const hadLeadingSpace = /^\s/.test(raw);
+        appendReadableSegment(parts, raw, pendingBreak || hadLeadingSpace);
+        pendingBreak = /\s$/.test(raw);
+      } else if (raw.length > 0) {
+        pendingBreak = true;
+      }
+      return;
+    }
+
+    if (node.nodeType !== ELEMENT_NODE_TYPE) {
+      return;
+    }
+
+    const el = node as Element;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'BR') {
+      pendingBreak = true;
+      return;
+    }
+
+    const isBlock = !INLINE_TEXT_TAGS.has(tag);
+    if (isBlock && parts.length > 0) {
+      pendingBreak = true;
+    }
+
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+
+    if (isBlock && parts.length > 0) {
+      pendingBreak = true;
+    }
+  };
+
+  walk(root);
+  return parts.join('');
+}
+
 /**
  * Sanitize a short static label (such as a text node or `aria-label`):
  * collapses whitespace, redacts PII patterns, and replaces long free text
@@ -279,7 +349,7 @@ function isLongInlineProseBlock(
   if (hasNestedBlockOrControl) {
     return false;
   }
-  const normalized = (element.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const normalized = extractReadableText(element);
   return normalized.length > maxStaticLength;
 }
 
@@ -416,7 +486,7 @@ export function extractMaskedElementText(
     return REDACTED_PLACEHOLDER;
   }
   const clone = createSanitizedClone(element, Math.min(maxLength, DEFAULT_MAX_STATIC_LABEL_LENGTH));
-  const normalized = redactSensitivePatterns((clone.textContent ?? '').replace(/\s+/g, ' ').trim());
+  const normalized = redactSensitivePatterns(extractReadableText(clone));
   return truncateText(normalized, maxLength);
 }
 
