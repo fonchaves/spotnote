@@ -101,24 +101,85 @@ function appendReadableSegment(parts: string[], segment: string, forceBreak: boo
   parts.push(skipSpace ? collapsed : ` ${collapsed}`);
 }
 
+interface InlineSegment {
+  text: string;
+  hadLeadingSpace: boolean;
+  hadTrailingSpace: boolean;
+}
+
+function formatInlineRun(segments: readonly InlineSegment[]): string {
+  if (segments.length === 0) {
+    return '';
+  }
+
+  // First check whether concatenating the run without synthetic inline separators
+  // reveals PII split across inline tags (e.g. `alice@<span>example.com</span>`).
+  let rawConcat = '';
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (!seg) {
+      continue;
+    }
+    const prev = i > 0 ? segments[i - 1] : undefined;
+    if (i > 0 && (seg.hadLeadingSpace || prev?.hadTrailingSpace)) {
+      rawConcat += ' ';
+    }
+    rawConcat += seg.text;
+  }
+
+  if (containsSensitivePattern(rawConcat)) {
+    return redactSensitivePatterns(rawConcat).replace(/\s+/g, ' ').trim();
+  }
+
+  const parts: string[] = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (!seg) {
+      continue;
+    }
+    const prev = i > 0 ? segments[i - 1] : undefined;
+    const explicitSpace = seg.hadLeadingSpace || prev?.hadTrailingSpace === true;
+    appendReadableSegment(parts, seg.text, explicitSpace);
+  }
+  return parts.join('');
+}
+
 /**
  * Extract innerText-style readable text from a DOM subtree (typically a detached
  * sanitized clone) by inserting spaces across element and `<br>` boundaries so
- * sibling nodes never concatenate into unreadable run-on words.
+ * sibling nodes never concatenate into unreadable run-on words, while still
+ * catching PII split across inline tags before inserting synthetic separators.
  */
 function extractReadableText(root: Node): string {
-  const parts: string[] = [];
-  let pendingBreak = false;
+  const blocks: string[] = [];
+  let currentRun: InlineSegment[] = [];
+  let pendingWhitespace = false;
+
+  const flushRun = (): void => {
+    if (currentRun.length === 0) {
+      return;
+    }
+    const formatted = formatInlineRun(currentRun);
+    if (formatted) {
+      blocks.push(formatted);
+    }
+    currentRun = [];
+    pendingWhitespace = false;
+  };
 
   const walk = (node: Node): void => {
     if (node.nodeType === TEXT_NODE_TYPE) {
       const raw = node.textContent ?? '';
-      if (raw.trim().length > 0) {
-        const hadLeadingSpace = /^\s/.test(raw);
-        appendReadableSegment(parts, raw, pendingBreak || hadLeadingSpace);
-        pendingBreak = /\s$/.test(raw);
+      const collapsed = raw.replace(/\s+/g, ' ').trim();
+      if (collapsed.length > 0) {
+        currentRun.push({
+          text: collapsed,
+          hadLeadingSpace: pendingWhitespace || /^\s/.test(raw),
+          hadTrailingSpace: /\s$/.test(raw),
+        });
+        pendingWhitespace = false;
       } else if (raw.length > 0) {
-        pendingBreak = true;
+        pendingWhitespace = true;
       }
       return;
     }
@@ -130,26 +191,27 @@ function extractReadableText(root: Node): string {
     const el = node as Element;
     const tag = el.tagName.toUpperCase();
     if (tag === 'BR') {
-      pendingBreak = true;
+      flushRun();
       return;
     }
 
     const isBlock = !INLINE_TEXT_TAGS.has(tag);
-    if (isBlock && parts.length > 0) {
-      pendingBreak = true;
+    if (isBlock) {
+      flushRun();
     }
 
     for (const child of Array.from(el.childNodes)) {
       walk(child);
     }
 
-    if (isBlock && parts.length > 0) {
-      pendingBreak = true;
+    if (isBlock) {
+      flushRun();
     }
   };
 
   walk(root);
-  return parts.join('');
+  flushRun();
+  return blocks.join(' ');
 }
 
 /**

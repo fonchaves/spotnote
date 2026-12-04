@@ -1123,6 +1123,30 @@ describe('createSpotnoteServer & createSpotnote', () => {
       new TextEncoder().encode(JSON.stringify(expCtx.hostContext)).byteLength <= 2_048,
       'hostContext must remain <= 2048 UTF-8 bytes after redaction',
     );
+
+    // 5. Enforces URL/route caps at component boundaries without breaking percent-encoding on query redaction
+    const tightServer = createTestServer({
+      getUser: () => ADMIN_USER,
+      allowedQueryParams: ['tab', 'q'],
+      limits: { maxUrlLength: 60, maxRouteLength: 40 },
+    });
+    await enableEmailViaAdmin(tightServer.server, ADMIN_USER.email);
+    const urlBatch = makeBatchBody();
+    const urlNote = urlBatch.notes[0];
+    assert.ok(urlNote);
+    // Input fits inside limits (url=52<=60, route=30<=40), but redacting a@b.co -> %5BREDACTED%5D expands q past the cap
+    urlNote.context.url = 'https://beta.my-app.example/items?tab=open&q=a@b.co';
+    urlNote.context.route = '/items?tab=open&q=a@b.co&q=b@c.co';
+    const tightRes = await tightServer.server.handler(makeNotesRequest(urlBatch));
+    assert.equal(tightRes.status, 202);
+    const tightCtx = tightServer.capturedCalls[0]?.payload.notes[0]?.context;
+    assert.ok(tightCtx);
+    assert.ok(tightCtx.url.length <= 60, `url len=${tightCtx.url.length}`);
+    assert.ok(tightCtx.route.length <= 40, `route len=${tightCtx.route.length}`);
+    assert.equal(tightCtx.url, 'https://beta.my-app.example/items?tab=open&q=%5BREDACTED%5D');
+    assert.equal(tightCtx.route, '/items?tab=open&q=%5BREDACTED%5D');
+    assert.doesNotThrow(() => decodeURIComponent(tightCtx.url));
+    assert.doesNotThrow(() => decodeURIComponent(tightCtx.route));
   });
 
   it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {

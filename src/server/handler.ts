@@ -286,9 +286,35 @@ function normalizeAllowedQueryParams(allowed?: readonly string[]): Set<string> |
   return set.size > 0 ? set : null;
 }
 
+function trimPathToBudget(pathname: string, maxLength: number): string {
+  if (pathname.length <= maxLength) {
+    return pathname;
+  }
+  if (maxLength <= 1) {
+    return '/';
+  }
+  const segments = pathname.split('/');
+  let built = '';
+  for (let i = 1; i < segments.length; i += 1) {
+    const candidate = `${built}/${segments[i] ?? ''}`;
+    if (candidate.length > maxLength) {
+      break;
+    }
+    built = candidate;
+  }
+  if (built.length > 0) {
+    return built;
+  }
+  // Single oversized path segment: slice without splitting a trailing percent-escape (% or %X).
+  let cut = pathname.slice(0, maxLength);
+  cut = cut.replace(/%[0-9a-fA-F]?$/, '');
+  return cut.startsWith('/') ? cut : '/';
+}
+
 function filterSearchParams(
   searchParams: URLSearchParams,
   allowlist: Set<string> | null,
+  maxQueryChars: number,
 ): { query: string; strippedAny: boolean } {
   let strippedAny = false;
   if (!allowlist) {
@@ -299,36 +325,57 @@ function filterSearchParams(
     return { query: '', strippedAny };
   }
   const filtered = new URLSearchParams();
+  let lastAccepted = '';
   for (const [key, value] of searchParams.entries()) {
-    if (allowlist.has(key)) {
-      filtered.append(key, redactSensitivePatterns(value));
-    } else {
+    if (!allowlist.has(key)) {
       strippedAny = true;
+      continue;
+    }
+    const candidate = new URLSearchParams(filtered);
+    candidate.append(key, redactSensitivePatterns(value));
+    const serialized = candidate.toString();
+    // Enforce cap at whole query-parameter boundaries so percent-encodings and values are never split.
+    if (serialized.length + 1 <= maxQueryChars) {
+      filtered.append(key, redactSensitivePatterns(value));
+      lastAccepted = serialized;
     }
   }
-  const serialized = filtered.toString();
-  return { query: serialized ? `?${serialized}` : '', strippedAny };
+  return { query: lastAccepted ? `?${lastAccepted}` : '', strippedAny };
 }
 
 function sanitizeServerUrl(
   rawUrl: string,
   allowlist: Set<string> | null,
+  maxLength: number,
 ): { value: string; strippedQuery: boolean } {
   const parsed = new URL(rawUrl);
   const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
-  const pathname = redactSensitivePatterns(rawPathname);
-  const { query, strippedAny } = filterSearchParams(parsed.searchParams, allowlist);
-  return { value: `${parsed.origin}${pathname}${query}`, strippedQuery: strippedAny };
+  const maxPathLength = Math.max(1, maxLength - parsed.origin.length);
+  const pathname = trimPathToBudget(redactSensitivePatterns(rawPathname), maxPathLength);
+  const base = `${parsed.origin}${pathname}`;
+  const remainingForQuery = Math.max(0, maxLength - base.length);
+  const { query, strippedAny } = filterSearchParams(
+    parsed.searchParams,
+    allowlist,
+    remainingForQuery,
+  );
+  return { value: `${base}${query}`, strippedQuery: strippedAny };
 }
 
 function sanitizeServerRoute(
   rawRoute: string,
   allowlist: Set<string> | null,
+  maxLength: number,
 ): { value: string; strippedQuery: boolean } {
   const parsed = new URL(rawRoute, 'https://spotnote.invalid');
   const rawPathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
-  const pathname = redactSensitivePatterns(rawPathname);
-  const { query, strippedAny } = filterSearchParams(parsed.searchParams, allowlist);
+  const pathname = trimPathToBudget(redactSensitivePatterns(rawPathname), maxLength);
+  const remainingForQuery = Math.max(0, maxLength - pathname.length);
+  const { query, strippedAny } = filterSearchParams(
+    parsed.searchParams,
+    allowlist,
+    remainingForQuery,
+  );
   return { value: `${pathname}${query}`, strippedQuery: strippedAny };
 }
 
@@ -348,12 +395,12 @@ function sanitizeNoteContextForWebhook(
   allowlist: Set<string> | null,
   limits: ValidationLimits,
 ): { context: NoteContext; strippedQuery: boolean } {
-  const sanitizedUrl = sanitizeServerUrl(context.url, allowlist);
-  const sanitizedRoute = sanitizeServerRoute(context.route, allowlist);
+  const sanitizedUrl = sanitizeServerUrl(context.url, allowlist, limits.maxUrlLength);
+  const sanitizedRoute = sanitizeServerRoute(context.route, allowlist, limits.maxRouteLength);
   const sanitized: NoteContext = {
     ...context,
-    url: sanitizedUrl.value.slice(0, limits.maxUrlLength),
-    route: sanitizedRoute.value.slice(0, limits.maxRouteLength),
+    url: sanitizedUrl.value,
+    route: sanitizedRoute.value,
     selector: redactBounded(context.selector, limits.maxSelectorLength),
     domPath: redactBounded(context.domPath, limits.maxDomPathLength),
     elementText: redactBounded(context.elementText, limits.maxElementTextLength),

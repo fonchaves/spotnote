@@ -474,5 +474,24 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
       extractMaskedElementText(must(doc.getElementById('masked-card'))),
       `Customer ${REDACTED_PLACEHOLDER}`,
     );
+
+    // PII split across inline tags must still be redacted instead of split by synthetic spaces
+    const { doc: splitPiiDoc } = setupDom(`
+      <p id="split-email">alice@<span>example.com</span></p>
+      <p id="split-email-prefix">Email: alice@<span>example.com</span></p>
+      <p id="split-cpf"><span>123.456.</span><span>789-00</span></p>
+    `);
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-email'))),
+      REDACTED_PLACEHOLDER,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-email-prefix'))),
+      `Email: ${REDACTED_PLACEHOLDER}`,
+    );
+    assert.equal(
+      extractMaskedElementText(must(splitPiiDoc.getElementById('split-cpf'))),
+      REDACTED_PLACEHOLDER,
+    );
   });
 });

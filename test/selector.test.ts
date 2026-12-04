@@ -278,5 +278,23 @@ describe('buildStableSelector & buildDomPath', () => {
       selector: '#email-input',
       distance: 0,
     });
+
+    // Heading whose PII email is split across inline tags must not become a heading anchor
+    const { doc: splitHeadingDoc } = setupDom(`
+      <main data-testid="outer-safe">
+        <section>
+          <h2>alice@<span>example.com</span></h2>
+          <button>Open</button>
+        </section>
+      </main>
+    `);
+    const openBtn = must(splitHeadingDoc.querySelector('button'));
+    assert.deepEqual(findStableAnchor(openBtn, splitHeadingDoc), {
+      kind: 'testId',
+      tag: 'main',
+      value: 'outer-safe',
+      selector: '[data-testid="outer-safe"]',
+      distance: 2,
+    });
   });
 });
