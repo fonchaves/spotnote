@@ -910,6 +910,79 @@ describe('createSpotnoteServer & createSpotnote', () => {
     assert.equal(forwarded2.route, '/users/[REDACTED]?tab=billing');
   });
 
+  it('preserves user-authored note.text verbatim (emojis, accented names, person names, split UTF-8 chunks) while sanitizing context', async () => {
+    const { server, capturedCalls } = createTestServer({ getUser: () => ADMIN_USER });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    const sampleTexts = [
+      'Ao clicar no botão de recolher, mantenha o ícone 🔥 em cima do botão.',
+      'mantenha o ícone 👨‍💻 e ❤️ em cima',
+      'mantenha o ícone João Conceição em cima',
+      'mantenha o ícone Maria Silva em cima',
+      'mantenha o ícone <svg> "my-app" em cima',
+    ];
+
+    const baseBatch = makeBatchBody();
+    const baseNote = baseBatch.notes[0];
+    assert.ok(baseNote);
+
+    const batchWithRichText = {
+      ...baseBatch,
+      notes: sampleTexts.map((text, idx) => ({
+        ...baseNote,
+        id: `utf8-${idx}`,
+        text,
+        context: {
+          ...baseNote.context,
+          elementText: 'Contact alice@example.com',
+        },
+      })),
+    };
+
+    // Split the serialized UTF-8 payload right through the middle of the 4-byte 🔥 emoji
+    const encoded = new TextEncoder().encode(JSON.stringify(batchWithRichText));
+    const fireBytes = new TextEncoder().encode('🔥');
+    let splitIdx = -1;
+    for (let i = 0; i <= encoded.length - fireBytes.length; i += 1) {
+      if (
+        encoded[i] === fireBytes[0] &&
+        encoded[i + 1] === fireBytes[1] &&
+        encoded[i + 2] === fireBytes[2] &&
+        encoded[i + 3] === fireBytes[3]
+      ) {
+        splitIdx = i + 2;
+        break;
+      }
+    }
+    assert.ok(splitIdx > 0, 'Expected to locate 4-byte 🔥 sequence in UTF-8 payload');
+
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoded.slice(0, splitIdx));
+        controller.enqueue(encoded.slice(splitIdx));
+        controller.close();
+      },
+    });
+
+    const streamedReq = new Request('https://beta.my-app.example/api/spotnote/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: chunkedStream,
+      duplex: 'half',
+    } as RequestInit);
+
+    const res = await server.handler(streamedReq);
+    assert.equal(res.status, 202);
+    assert.equal(capturedCalls.length, 1);
+
+    const forwardedNotes = capturedCalls[0]?.payload.notes ?? [];
+    assert.equal(forwardedNotes.length, sampleTexts.length);
+    for (let i = 0; i < sampleTexts.length; i += 1) {
+      assert.equal(forwardedNotes[i]?.text, sampleTexts[i]);
+      assert.equal(forwardedNotes[i]?.context.elementText, 'Contact [REDACTED]');
+    }
+  });
+
   it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {
     const logged: unknown[][] = [];
     const origConsoleError = console.error;

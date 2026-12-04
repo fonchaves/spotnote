@@ -83,6 +83,10 @@ describe('masking (LGPD, safe-by-default PII patterns, form controls, and strict
       'v0.3.0',
       'R$ 199,90',
       'Page 1 of 12',
+      'mantenha o ícone 🔥 em cima',
+      'mantenha o ícone 👨‍💻 e ❤️ em cima',
+      'mantenha o ícone João Conceição em cima',
+      'mantenha o ícone Maria Silva em cima',
     ];
     for (const label of safeLabels) {
       assert.equal(containsSensitivePattern(label), false, `False positive on "${label}"`);

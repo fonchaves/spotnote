@@ -1115,4 +1115,59 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     mod.registerSpotnoteWidget(attrTag);
     assert.equal((attrEl as unknown as SpotnoteWidget).notes.length, 0);
   });
+
+  it('preserves emojis, accented names, and person-like names verbatim through composer and sendBatch', async () => {
+    domEnv.win.document.body.innerHTML = `<button id="collapse-btn">Recolher</button>`;
+    const collapseBtn = domEnv.win.document.getElementById(
+      'collapse-btn',
+    ) as unknown as Element | null;
+    assert.ok(collapseBtn);
+    mockRect(domEnv.win, collapseBtn);
+
+    const widget = await createWidget({ endpoint: '/api/spotnote/notes', locale: 'pt-BR' });
+    const shadow = widget.shadowRoot;
+    assert.ok(shadow);
+
+    const texts = [
+      'mantenha o ícone 🔥 em cima',
+      'mantenha o ícone 👨‍💻 e ❤️ em cima',
+      'mantenha o ícone João Conceição em cima',
+      'mantenha o ícone Maria Silva em cima',
+    ];
+
+    for (const sample of texts) {
+      widget.enterInspectMode();
+      collapseBtn.dispatchEvent(
+        new domEnv.win.MouseEvent('click', { bubbles: true, cancelable: true }) as unknown as Event,
+      );
+      const composer = shadow.querySelector('form.sn-composer') as HTMLFormElement | null;
+      assert.ok(composer);
+      const textarea = composer.querySelector('textarea') as HTMLTextAreaElement | null;
+      assert.ok(textarea);
+      textarea.value = sample;
+      textarea.dispatchEvent(new domEnv.win.Event('input') as unknown as Event);
+      composer.dispatchEvent(
+        new domEnv.win.Event('submit', { bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    }
+
+    const sentPayloads: SpotnoteBatchRequest[] = [];
+    widget.fetchImpl = async (_url, init) => {
+      sentPayloads.push(JSON.parse(String(init?.body)) as SpotnoteBatchRequest);
+      return new Response(
+        JSON.stringify({ ok: true, batchId: 'b-utf8', noteCount: texts.length }),
+        {
+          status: 202,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+    };
+
+    assert.equal(await widget.sendBatch(), true);
+    assert.equal(sentPayloads.length, 1);
+    assert.deepEqual(
+      sentPayloads[0]?.notes.map((n) => n.text),
+      texts,
+    );
+  });
 });
