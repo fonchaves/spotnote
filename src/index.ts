@@ -38,6 +38,7 @@ export {
   buildStableSelector,
   escapeCssAttrValue,
   escapeCssIdent,
+  findStableAnchor,
   TEST_ID_ATTRIBUTES,
 } from './widget/selector.js';
 export {
@@ -55,6 +56,8 @@ export {
 } from './widget/storage.js';
 export {
   type BoundingBox,
+  type NoteAnchor,
+  type NoteAnchorKind,
   type NoteContext,
   type PersistedFailedBatch,
   SPOTNOTE_SCHEMA_VERSION,
@@ -64,8 +67,10 @@ export {
   type SpotnoteLabels,
   type SpotnoteLocale,
   type SpotnoteNote,
+  type SpotnoteSchemaVersion,
   type SpotnoteStatusResponse,
   type SpotnoteTheme,
   type SpotnoteWidgetPosition,
+  SUPPORTED_SCHEMA_VERSIONS,
   type ViewportInfo,
 } from './widget/types.js';

@@ -51,13 +51,86 @@ describe('validateBatchPayload', () => {
     const result = validateBatchPayload(makeValidPayload());
     assert.equal(result.ok, true);
     if (result.ok) {
-      assert.equal(result.data.schemaVersion, 1);
+      assert.equal(result.data.schemaVersion, 2);
       assert.equal(result.data.build, '2026.12.02-abc1234');
       assert.equal(result.data.notes.length, 1);
       assert.equal(result.data.notes[0]?.text, 'Button overflows on tablet width.');
       assert.equal(result.data.notes[0]?.context.tag, 'button');
       assert.equal(result.data.notes[0]?.context.testId, 'save-settings');
     }
+  });
+
+  it('accepts v1 payloads for backwards compatibility and rejects v2-only fields on v1', () => {
+    const v1Payload = { ...makeValidPayload(), schemaVersion: 1 };
+    const v1Result = validateBatchPayload(v1Payload);
+    assert.equal(v1Result.ok, true);
+    if (v1Result.ok) {
+      assert.equal(v1Result.data.schemaVersion, 1);
+    }
+
+    const v1WithAnchor = makeValidPayload();
+    (v1WithAnchor as { schemaVersion: number }).schemaVersion = 1;
+    (firstNote(v1WithAnchor).context as Record<string, unknown>).anchor = {
+      kind: 'id',
+      tag: 'section',
+      value: 'billing',
+      distance: 1,
+    };
+    const rejected = validateBatchPayload(v1WithAnchor);
+    assert.equal(rejected.ok, false);
+    if (!rejected.ok) {
+      assert.ok(rejected.issues.some((i) => i.path === 'notes[0].context.anchor'));
+    }
+  });
+
+  it('validates optional v2 context.anchor strictly', () => {
+    const valid = makeValidPayload();
+    (firstNote(valid).context as Record<string, unknown>).anchor = {
+      kind: 'heading',
+      tag: 'h2',
+      value: 'Seu ritmo',
+      selector: '#home-pace',
+      distance: 2,
+    };
+    const okRes = validateBatchPayload(valid);
+    assert.equal(okRes.ok, true);
+    if (okRes.ok) {
+      assert.deepEqual(okRes.data.notes[0]?.context.anchor, {
+        kind: 'heading',
+        tag: 'h2',
+        value: 'Seu ritmo',
+        selector: '#home-pace',
+        distance: 2,
+      });
+    }
+
+    const badKind = makeValidPayload();
+    (firstNote(badKind).context as Record<string, unknown>).anchor = {
+      kind: 'className',
+      tag: 'div',
+      value: 'card',
+      distance: 0,
+    };
+    assert.equal(validateBatchPayload(badKind).ok, false);
+
+    const badDistance = makeValidPayload();
+    (firstNote(badDistance).context as Record<string, unknown>).anchor = {
+      kind: 'id',
+      tag: 'div',
+      value: 'card',
+      distance: -1,
+    };
+    assert.equal(validateBatchPayload(badDistance).ok, false);
+
+    const extraKey = makeValidPayload();
+    (firstNote(extraKey).context as Record<string, unknown>).anchor = {
+      kind: 'id',
+      tag: 'div',
+      value: 'card',
+      distance: 0,
+      extra: true,
+    };
+    assert.equal(validateBatchPayload(extraKey).ok, false);
   });
 
   it('accepts a payload without optional build, optional structural fields, and optional viewport properties', () => {
@@ -93,7 +166,7 @@ describe('validateBatchPayload', () => {
     assert.equal(validateBatchPayload([]).ok, false);
     assert.equal(validateBatchPayload('hello').ok, false);
 
-    const wrongVersion = { ...makeValidPayload(), schemaVersion: 2 };
+    const wrongVersion = { ...makeValidPayload(), schemaVersion: 3 };
     const result = validateBatchPayload(wrongVersion);
     assert.equal(result.ok, false);
     if (!result.ok) {

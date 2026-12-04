@@ -73,6 +73,13 @@ describe('captureElementContext & sanitizePageUrl', () => {
     assert.equal(ctx.route, '/checkout');
     assert.equal(ctx.selector, '[data-testid="pay-now"]');
     assert.equal(ctx.domPath, 'html > body > main#checkout > button');
+    assert.deepEqual(ctx.anchor, {
+      kind: 'testId',
+      tag: 'button',
+      value: 'pay-now',
+      selector: '[data-testid="pay-now"]',
+      distance: 0,
+    });
     assert.equal(ctx.elementText, 'Pay now');
     assert.equal(
       ctx.htmlExcerpt,

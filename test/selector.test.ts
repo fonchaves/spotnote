@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Window as HappyWindow } from 'happy-dom';
-import { buildDomPath, buildStableSelector } from '../src/widget/selector.js';
+import { buildDomPath, buildStableSelector, findStableAnchor } from '../src/widget/selector.js';
 
 function setupDom(html: string) {
   const win = new HappyWindow({ url: 'https://beta.example.com/app' });
@@ -128,5 +128,155 @@ describe('buildStableSelector & buildDomPath', () => {
     const secondP = must(doc.querySelectorAll('p')[1]);
     const path = buildDomPath(secondP);
     assert.equal(path, 'html > body > main#app-root > section > p:nth-of-type(2)');
+  });
+
+  it('skips Base UI and React 19 volatile IDs in selectors and anchors', () => {
+    const { doc } = setupDom(`
+      <div id="base-ui-_R_7p6btb_">
+        <button id="_r_0_" aria-label="Collapse menu">Collapse</button>
+      </div>
+    `);
+    const btn = must(doc.querySelector('button'));
+    assert.equal(buildStableSelector(btn, doc), 'button[aria-label="Collapse menu"]');
+    assert.deepEqual(findStableAnchor(btn, doc), {
+      kind: 'ariaLabel',
+      tag: 'button',
+      value: 'Collapse menu',
+      selector: 'button[aria-label="Collapse menu"]',
+      distance: 0,
+    });
+  });
+
+  it('finds the nearest stable anchor preferring testId > id > aria-label > section heading', () => {
+    const { doc } = setupDom(`
+      <main id="app-root">
+        <section aria-labelledby="home-pace">
+          <div><h2 id="home-pace">Seu ritmo</h2><span>Esta semana</span></div>
+          <div><p class="metric">0 <span>de 15 candidaturas</span></p></div>
+        </section>
+        <section>
+          <div class="header"><h3>Billing</h3></div>
+          <div class="body"><button class="upgrade">Upgrade</button></div>
+        </section>
+        <div class="plain-card">
+          <h4>Notifications</h4>
+          <div><span class="badge">3</span></div>
+        </div>
+        <div data-testid="outer-card">
+          <div id="inner-id">
+            <button aria-label="Edit item"><span>Icon</span></button>
+          </div>
+        </div>
+      </main>
+    `);
+
+    // Target inside a section with aria-labelledby resolves the section heading
+    const metricP = must(doc.querySelector('p.metric'));
+    assert.deepEqual(findStableAnchor(metricP, doc), {
+      kind: 'heading',
+      tag: 'h2',
+      value: 'Seu ritmo',
+      selector: '#home-pace',
+      distance: 2,
+    });
+
+    // Clicking the <section> itself also resolves its heading at distance 0
+    const paceSection = must(doc.querySelector('section[aria-labelledby="home-pace"]'));
+    assert.deepEqual(findStableAnchor(paceSection, doc), {
+      kind: 'heading',
+      tag: 'h2',
+      value: 'Seu ritmo',
+      selector: '#home-pace',
+      distance: 0,
+    });
+
+    // Section without aria-labelledby falls back to its owned heading (even nested in a header wrapper)
+    const upgradeBtn = must(doc.querySelector('button.upgrade'));
+    const billingAnchor = findStableAnchor(upgradeBtn, doc);
+    assert.equal(billingAnchor?.kind, 'heading');
+    assert.equal(billingAnchor?.tag, 'h3');
+    assert.equal(billingAnchor?.value, 'Billing');
+    assert.equal(billingAnchor?.distance, 2);
+
+    // Non-section container with a direct child heading
+    const badge = must(doc.querySelector('span.badge'));
+    const notifAnchor = findStableAnchor(badge, doc);
+    assert.equal(notifAnchor?.kind, 'heading');
+    assert.equal(notifAnchor?.tag, 'h4');
+    assert.equal(notifAnchor?.value, 'Notifications');
+    assert.equal(notifAnchor?.distance, 2);
+
+    // Closest ancestor aria-label beats farther id/testId
+    const iconSpan = must(doc.querySelector('button[aria-label="Edit item"] span'));
+    assert.deepEqual(findStableAnchor(iconSpan, doc), {
+      kind: 'ariaLabel',
+      tag: 'button',
+      value: 'Edit item',
+      selector: 'button[aria-label="Edit item"]',
+      distance: 1,
+    });
+  });
+
+  it('respects [data-spotnote-mask], skips PII and form-control labels, and does not steal nested section headings', () => {
+    const { doc } = setupDom(`
+      <main data-testid="safe-panel">
+        <section id="masked-sec" data-spotnote-mask>
+          <h2 id="secret-heading">Maria Silva</h2>
+          <button data-testid="secret-btn" aria-label="Secret">Click</button>
+        </section>
+        <section id="pii-sec">
+          <button
+            id="row-alice@example.com"
+            data-testid="cpf-123.456.789-00"
+            aria-label="Call (11) 98765-4321"
+          >Details</button>
+        </section>
+        <section>
+          <article><h2>Nested article title</h2></article>
+          <div class="orphan"><button>Action</button></div>
+        </section>
+        <input id="email-input" aria-label="User email" value="alice@example.com" />
+      </main>
+    `);
+
+    // Inside [data-spotnote-mask]: skips masked subtree and anchors to unmasked outer ancestor
+    const maskedBtn = must(doc.querySelector('[data-testid="secret-btn"]'));
+    assert.deepEqual(findStableAnchor(maskedBtn, doc), {
+      kind: 'testId',
+      tag: 'main',
+      value: 'safe-panel',
+      selector: '[data-testid="safe-panel"]',
+      distance: 2,
+    });
+
+    // PII-bearing attributes on target are skipped in favor of clean ancestor id
+    const piiBtn = must(doc.querySelector('#pii-sec button'));
+    assert.deepEqual(findStableAnchor(piiBtn, doc), {
+      kind: 'id',
+      tag: 'section',
+      value: 'pii-sec',
+      selector: '#pii-sec',
+      distance: 1,
+    });
+
+    // Heading inside sibling nested <article> is NOT stolen by parent <section>; falls through to <main>
+    const orphanBtn = must(doc.querySelector('.orphan button'));
+    assert.deepEqual(findStableAnchor(orphanBtn, doc), {
+      kind: 'testId',
+      tag: 'main',
+      value: 'safe-panel',
+      selector: '[data-testid="safe-panel"]',
+      distance: 3,
+    });
+
+    // Form input uses stable id, never its aria-label
+    const emailInput = must(doc.getElementById('email-input'));
+    assert.deepEqual(findStableAnchor(emailInput, doc), {
+      kind: 'id',
+      tag: 'input',
+      value: 'email-input',
+      selector: '#email-input',
+      distance: 0,
+    });
   });
 });

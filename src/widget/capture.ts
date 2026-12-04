@@ -7,7 +7,12 @@ import {
   redactSensitivePatterns,
   sanitizeStaticLabel,
 } from './masking.js';
-import { buildDomPath, buildStableSelector, TEST_ID_ATTRIBUTES } from './selector.js';
+import {
+  buildDomPath,
+  buildStableSelector,
+  findStableAnchor,
+  TEST_ID_ATTRIBUTES,
+} from './selector.js';
 import type { BoundingBox, NoteContext, ViewportInfo } from './types.js';
 
 export interface SanitizePageUrlOptions {
@@ -171,6 +176,7 @@ export function captureElementContext(
   const doc = element.ownerDocument;
   const { url, route } = sanitizePageUrl(win.location?.href ?? 'http://localhost/', options);
   const structural = captureStructuralFields(element);
+  const anchor = findStableAnchor(element, doc);
 
   return {
     ...structural,
@@ -178,6 +184,7 @@ export function captureElementContext(
     route,
     selector: buildStableSelector(element, doc),
     domPath: buildDomPath(element),
+    ...(anchor ? { anchor } : {}),
     elementText: extractMaskedElementText(element),
     htmlExcerpt: extractMaskedHtmlExcerpt(element),
     boundingBox: captureBoundingBox(element),

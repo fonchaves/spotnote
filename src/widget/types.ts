@@ -1,15 +1,19 @@
 export {
   type BoundingBox,
+  type NoteAnchor,
+  type NoteAnchorKind,
   type NoteContext,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
   type SpotnoteErrorCode,
   type SpotnoteNote,
+  type SpotnoteSchemaVersion,
   type SpotnoteStatusResponse,
+  SUPPORTED_SCHEMA_VERSIONS,
   type ViewportInfo,
 } from '../shared/types.js';
 
-import type { SPOTNOTE_SCHEMA_VERSION, SpotnoteErrorCode, SpotnoteNote } from '../shared/types.js';
+import type { SpotnoteErrorCode, SpotnoteNote, SpotnoteSchemaVersion } from '../shared/types.js';
 
 export type SpotnoteLocale = 'pt-BR' | 'en' | 'es';
 
@@ -44,7 +48,7 @@ export type SpotnoteHeadersProvider =
   | (() => Record<string, string> | Promise<Record<string, string>>);
 
 export interface PersistedFailedBatch {
-  schemaVersion: typeof SPOTNOTE_SCHEMA_VERSION;
+  schemaVersion: SpotnoteSchemaVersion;
   build?: string;
   notes: SpotnoteNote[];
   errorCode?: SpotnoteErrorCode;

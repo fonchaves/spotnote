@@ -351,6 +351,15 @@ function sanitizeNoteContextForWebhook(
   if (sanitized.testId !== undefined) {
     sanitized.testId = redactSensitivePatterns(sanitized.testId);
   }
+  if (sanitized.anchor !== undefined) {
+    sanitized.anchor = {
+      ...sanitized.anchor,
+      value: redactSensitivePatterns(sanitized.anchor.value),
+      ...(sanitized.anchor.selector !== undefined
+        ? { selector: redactSensitivePatterns(sanitized.anchor.selector) }
+        : {}),
+    };
+  }
   return {
     context: sanitized,
     strippedQuery: sanitizedUrl.strippedQuery || sanitizedRoute.strippedQuery,

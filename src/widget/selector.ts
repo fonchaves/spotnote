@@ -1,8 +1,19 @@
-import { containsSensitivePattern, isFormFieldElement, isInsideMaskedSubtree } from './masking.js';
+import {
+  containsSensitivePattern,
+  extractMaskedElementText,
+  isFormFieldElement,
+  isInsideMaskedSubtree,
+  MASK_ATTRIBUTE,
+  REDACTED_PLACEHOLDER,
+  sanitizeStaticLabel,
+} from './masking.js';
+import type { NoteAnchor } from './types.js';
 
 const VOLATILE_ID_PATTERNS = [
-  /^:r[0-9a-z]+:$/i, // React useId()
+  /^:r[0-9a-z]+:$/i, // React 18 useId()
+  /^_[rR]_[0-9a-z_-]+_$/, // React 19 useId()
   /^radix-/i, // Radix UI generated IDs
+  /^base-ui-/i, // Base UI generated IDs
   /^headlessui-/i, // Headless UI generated IDs
   /^[0-9]+$/, // Purely numeric IDs
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, // UUIDs
@@ -10,6 +21,32 @@ const VOLATILE_ID_PATTERNS = [
 
 export const TEST_ID_ATTRIBUTES = ['data-testid', 'data-test-id', 'data-test'] as const;
 const MAX_ARIA_SELECTOR_LENGTH = 80;
+const MAX_ANCHOR_VALUE_LENGTH = 128;
+const MAX_ANCHOR_SELECTOR_LENGTH = 1_024;
+const MAX_ANCHOR_DISTANCE = 200;
+
+const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const SECTION_TAGS = new Set([
+  'SECTION',
+  'ARTICLE',
+  'ASIDE',
+  'NAV',
+  'MAIN',
+  'DIALOG',
+  'FIELDSET',
+  'FIGURE',
+]);
+const SECTION_ROLES = new Set([
+  'region',
+  'dialog',
+  'alertdialog',
+  'navigation',
+  'complementary',
+  'main',
+  'article',
+  'tabpanel',
+  'group',
+]);
 
 export function escapeCssIdent(value: string): string {
   if (typeof globalThis.CSS !== 'undefined' && typeof globalThis.CSS.escape === 'function') {
@@ -232,4 +269,258 @@ export function buildDomPath(element: Element): string {
   }
 
   return segments.join(' > ');
+}
+
+function isHeadingElement(element: Element): boolean {
+  if (HEADING_TAGS.has(element.tagName.toUpperCase())) {
+    return true;
+  }
+  return element.getAttribute('role')?.trim().toLowerCase() === 'heading';
+}
+
+function isSectionContainer(element: Element): boolean {
+  if (SECTION_TAGS.has(element.tagName.toUpperCase())) {
+    return true;
+  }
+  const role = element.getAttribute('role')?.trim().toLowerCase();
+  return role !== undefined && SECTION_ROLES.has(role);
+}
+
+function extractHeadingAnchorText(element: Element): string | null {
+  if (isInsideMaskedSubtree(element) || isFormFieldElement(element)) {
+    return null;
+  }
+  const text = extractMaskedElementText(element);
+  if (!text || text === REDACTED_PLACEHOLDER) {
+    return null;
+  }
+  return text.length <= MAX_ANCHOR_VALUE_LENGTH ? text : text.slice(0, MAX_ANCHOR_VALUE_LENGTH);
+}
+
+function buildHeadingAnchorSelector(heading: Element, root: ParentNode): string | undefined {
+  if (isInsideMaskedSubtree(heading)) {
+    return undefined;
+  }
+  for (const attr of TEST_ID_ATTRIBUTES) {
+    const val = heading.getAttribute(attr)?.trim();
+    if (isSafeAttributeForSelector(val) && val.length <= MAX_ANCHOR_VALUE_LENGTH) {
+      const sel = `[${attr}="${escapeCssAttrValue(val)}"]`;
+      if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH) {
+        return sel;
+      }
+    }
+  }
+  const id = heading.getAttribute('id')?.trim();
+  if (isSafeAttributeForSelector(id) && !isVolatileId(id) && id.length <= MAX_ANCHOR_VALUE_LENGTH) {
+    const sel = `#${escapeCssIdent(id)}`;
+    if (sel.length <= MAX_ANCHOR_SELECTOR_LENGTH) {
+      return sel;
+    }
+  }
+  const fallback = buildStableSelector(heading, root);
+  return fallback.length <= MAX_ANCHOR_SELECTOR_LENGTH ? fallback : undefined;
+}
+
+function resolveAriaLabelledByHeading(
+  container: Element,
+  doc: Document | null,
+): { element: Element; text: string } | null {
+  if (!doc || isFormFieldElement(container)) {
+    return null;
+  }
+  const rawIds = container.getAttribute('aria-labelledby')?.trim();
+  if (!rawIds) {
+    return null;
+  }
+  for (const refId of rawIds.split(/\s+/)) {
+    if (!refId) {
+      continue;
+    }
+    const refEl = doc.getElementById(refId);
+    if (!refEl) {
+      continue;
+    }
+    const text = extractHeadingAnchorText(refEl);
+    if (text) {
+      return { element: refEl, text };
+    }
+  }
+  return null;
+}
+
+function findOwnedSectionHeading(container: Element): { element: Element; text: string } | null {
+  const containerTag = container.tagName.toUpperCase();
+  const stack: Element[] = Array.from(container.children).reverse();
+
+  while (stack.length > 0) {
+    const child = stack.pop();
+    if (!child) {
+      continue;
+    }
+    if (child.hasAttribute(MASK_ATTRIBUTE) || isFormFieldElement(child)) {
+      continue;
+    }
+    const childTag = child.tagName.toUpperCase();
+    const isCaptionMatch =
+      (containerTag === 'FIELDSET' && childTag === 'LEGEND') ||
+      (containerTag === 'FIGURE' && childTag === 'FIGCAPTION');
+
+    if (isHeadingElement(child) || isCaptionMatch) {
+      const text = extractHeadingAnchorText(child);
+      if (text) {
+        return { element: child, text };
+      }
+      continue;
+    }
+
+    // Do not cross into nested sectioning containers whose headings belong to that child section.
+    if (isSectionContainer(child)) {
+      continue;
+    }
+
+    const grandChildren = Array.from(child.children);
+    for (let i = grandChildren.length - 1; i >= 0; i -= 1) {
+      const grandChild = grandChildren[i];
+      if (grandChild) {
+        stack.push(grandChild);
+      }
+    }
+  }
+
+  return null;
+}
+
+function findDirectChildHeading(container: Element): { element: Element; text: string } | null {
+  for (const child of Array.from(container.children)) {
+    if (child.hasAttribute(MASK_ATTRIBUTE) || !isHeadingElement(child)) {
+      continue;
+    }
+    const text = extractHeadingAnchorText(child);
+    if (text) {
+      return { element: child, text };
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the nearest stable anchor (self or ancestor) carrying a `data-testid`,
+ * non-volatile `id`, `aria-label`, or section heading. Respects `[data-spotnote-mask]`
+ * and skips PII-bearing or form-control values.
+ */
+export function findStableAnchor(
+  element: Element,
+  root: ParentNode = element.ownerDocument,
+): NoteAnchor | undefined {
+  const doc = element.ownerDocument;
+  let current: Element | null = element;
+  let distance = 0;
+
+  while (current && distance <= MAX_ANCHOR_DISTANCE) {
+    const upperTag = current.tagName.toUpperCase();
+    if (upperTag === 'BODY' || upperTag === 'HTML') {
+      break;
+    }
+
+    if (!isInsideMaskedSubtree(current)) {
+      const tag = upperTag.toLowerCase();
+
+      for (const attr of TEST_ID_ATTRIBUTES) {
+        const val = current.getAttribute(attr)?.trim();
+        if (isSafeAttributeForSelector(val) && val.length <= MAX_ANCHOR_VALUE_LENGTH) {
+          const sel = `[${attr}="${escapeCssAttrValue(val)}"]`;
+          return {
+            kind: 'testId',
+            tag,
+            value: val,
+            ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
+            distance,
+          };
+        }
+      }
+
+      const id = current.getAttribute('id')?.trim();
+      if (
+        isSafeAttributeForSelector(id) &&
+        !isVolatileId(id) &&
+        id.length <= MAX_ANCHOR_VALUE_LENGTH
+      ) {
+        const sel = `#${escapeCssIdent(id)}`;
+        return {
+          kind: 'id',
+          tag,
+          value: id,
+          ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
+          distance,
+        };
+      }
+
+      if (!isFormFieldElement(current)) {
+        const rawAriaLabel = current.getAttribute('aria-label');
+        if (rawAriaLabel && !containsSensitivePattern(rawAriaLabel)) {
+          const sanitized = sanitizeStaticLabel(rawAriaLabel);
+          if (
+            sanitized &&
+            sanitized !== REDACTED_PLACEHOLDER &&
+            sanitized.length <= MAX_ANCHOR_VALUE_LENGTH
+          ) {
+            const sel = `${tag}[aria-label="${escapeCssAttrValue(sanitized)}"]`;
+            return {
+              kind: 'ariaLabel',
+              tag,
+              value: sanitized,
+              ...(sel.length <= MAX_ANCHOR_SELECTOR_LENGTH ? { selector: sel } : {}),
+              distance,
+            };
+          }
+        }
+      }
+
+      // Heading anchor: self heading, aria-labelledby reference, section heading, or direct child heading.
+      if (isHeadingElement(current)) {
+        const text = extractHeadingAnchorText(current);
+        if (text) {
+          const sel = buildHeadingAnchorSelector(current, root);
+          return {
+            kind: 'heading',
+            tag,
+            value: text,
+            ...(sel ? { selector: sel } : {}),
+            distance,
+          };
+        }
+      }
+
+      const labelledBy = resolveAriaLabelledByHeading(current, doc);
+      if (labelledBy) {
+        const sel = buildHeadingAnchorSelector(labelledBy.element, root);
+        return {
+          kind: 'heading',
+          tag: labelledBy.element.tagName.toLowerCase(),
+          value: labelledBy.text,
+          ...(sel ? { selector: sel } : {}),
+          distance,
+        };
+      }
+
+      const sectionHeading = isSectionContainer(current)
+        ? findOwnedSectionHeading(current)
+        : findDirectChildHeading(current);
+      if (sectionHeading) {
+        const sel = buildHeadingAnchorSelector(sectionHeading.element, root);
+        return {
+          kind: 'heading',
+          tag: sectionHeading.element.tagName.toLowerCase(),
+          value: sectionHeading.text,
+          ...(sel ? { selector: sel } : {}),
+          distance,
+        };
+      }
+    }
+
+    current = current.parentElement;
+    distance += 1;
+  }
+
+  return undefined;
 }

@@ -794,7 +794,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
     assert.equal(call.init.redirect, 'error', 'Webhook fetch must not follow redirects');
 
     const payload = call.payload;
-    assert.equal(payload.schemaVersion, 1);
+    assert.equal(payload.schemaVersion, 2);
     assert.equal(payload.batchId, 'batch-fixed-uuid');
     assert.equal(payload.submittedAt, '2026-12-02T02:00:00.000Z');
     assert.equal(payload.untrustedDataNotice, UNTRUSTED_DATA_NOTICE);
@@ -981,6 +981,40 @@ describe('createSpotnoteServer & createSpotnote', () => {
       assert.equal(forwardedNotes[i]?.text, sampleTexts[i]);
       assert.equal(forwardedNotes[i]?.context.elementText, 'Contact [REDACTED]');
     }
+  });
+
+  it('accepts v1 batch requests and forwards normalized v2 webhook payloads, redacting PII in v2 anchor fields', async () => {
+    const { server, capturedCalls } = createTestServer({ getUser: () => ADMIN_USER });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
+    // 1. v1 request is accepted and normalized to schemaVersion 2 on webhook
+    const v1Res = await server.handler(makeNotesRequest(makeBatchBody({ schemaVersion: 1 })));
+    assert.equal(v1Res.status, 202);
+    assert.equal(capturedCalls.length, 1);
+    assert.equal(capturedCalls[0]?.payload.schemaVersion, 2);
+    const v1Headers = new Headers(capturedCalls[0]?.init.headers);
+    assert.equal(v1Headers.get('x-spotnote-schema-version'), '2');
+
+    // 2. v2 request with PII in anchor is redacted server-side
+    const v2Batch = makeBatchBody();
+    const note = v2Batch.notes[0];
+    assert.ok(note);
+    (note.context as Record<string, unknown>).anchor = {
+      kind: 'heading',
+      tag: 'h2',
+      value: 'Account alice@example.com',
+      selector: '[aria-label="CPF 123.456.789-00"]',
+      distance: 1,
+    };
+    const v2Res = await server.handler(makeNotesRequest(v2Batch));
+    assert.equal(v2Res.status, 202);
+    assert.deepEqual(capturedCalls[1]?.payload.notes[0]?.context.anchor, {
+      kind: 'heading',
+      tag: 'h2',
+      value: 'Account [REDACTED]',
+      selector: '[aria-label="CPF [REDACTED]"]',
+      distance: 1,
+    });
   });
 
   it('logs sanitized operational errors by default without leaking webhook URL or note text', async () => {

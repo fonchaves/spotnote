@@ -1,11 +1,15 @@
 export {
   type BoundingBox,
+  type NoteAnchor,
+  type NoteAnchorKind,
   type NoteContext,
   SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
   type SpotnoteErrorCode,
   type SpotnoteNote,
+  type SpotnoteSchemaVersion,
   type SpotnoteStatusResponse,
+  SUPPORTED_SCHEMA_VERSIONS,
   UNTRUSTED_DATA_NOTICE,
   type ViewportInfo,
 } from '../shared/types.js';
@@ -118,6 +122,8 @@ export interface ValidationLimits {
   maxRouteLength: number;
   maxBuildLength: number;
   maxIdLength: number;
+  maxAnchorValueLength: number;
+  maxAnchorDistance: number;
 }
 
 export interface SpotnoteRateLimitConfig {
