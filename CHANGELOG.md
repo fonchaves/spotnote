@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/fonchaves/spotnote/compare/v0.6.0...v0.7.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the SUPPORTED_SCHEMA_VERSIONS export (use SPOTNOTE_SCHEMA_VERSION and the SpotnoteSchemaVersion type)
+* return HTTP 400 UNSUPPORTED_SCHEMA_VERSION instead of VALIDATION_ERROR for a missing or unsupported schemaVersion, and have the widget ask the user to reload the page
+* stop accepting schemaVersion 1 in the server and in the widget's saved failed batches
+
+### Features
+
+* remove the SUPPORTED_SCHEMA_VERSIONS export (use SPOTNOTE_SCHEMA_VERSION and the SpotnoteSchemaVersion type) ([fb2b3d9](https://github.com/fonchaves/spotnote/commit/fb2b3d9f3f9f804c7ea54117b9416a8ee73f3343))
+* return HTTP 400 UNSUPPORTED_SCHEMA_VERSION instead of VALIDATION_ERROR for a missing or unsupported schemaVersion, and have the widget ask the user to reload the page ([fb2b3d9](https://github.com/fonchaves/spotnote/commit/fb2b3d9f3f9f804c7ea54117b9416a8ee73f3343))
+* stop accepting schemaVersion 1 in the server and in the widget's saved failed batches ([fb2b3d9](https://github.com/fonchaves/spotnote/commit/fb2b3d9f3f9f804c7ea54117b9416a8ee73f3343))
+
 ## [0.6.0](https://github.com/fonchaves/spotnote/compare/v0.5.0...v0.6.0) (2026-12-04)
 
 
