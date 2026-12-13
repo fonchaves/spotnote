@@ -785,7 +785,7 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
 
     const validation = validateBatchPayload(parsedBody, limits);
     if (!validation.ok) {
-      return errorResponse(400, 'VALIDATION_ERROR', 'Note batch payload failed validation.', {
+      return errorResponse(400, validation.code, 'Note batch payload failed validation.', {
         details: validation.issues,
         headers: rlHeaders,
       });

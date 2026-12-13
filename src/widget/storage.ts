@@ -1,10 +1,4 @@
-import {
-  type PersistedFailedBatch,
-  SPOTNOTE_SCHEMA_VERSION,
-  type SpotnoteNote,
-  type SpotnoteSchemaVersion,
-  SUPPORTED_SCHEMA_VERSIONS,
-} from './types.js';
+import { type PersistedFailedBatch, SPOTNOTE_SCHEMA_VERSION, type SpotnoteNote } from './types.js';
 
 export const DEFAULT_STORAGE_KEY = 'spotnote:failed-batch';
 
@@ -52,10 +46,7 @@ export function loadFailedBatch(
     if (!isRecord(parsed)) {
       return null;
     }
-    if (
-      !SUPPORTED_SCHEMA_VERSIONS.includes(parsed.schemaVersion as SpotnoteSchemaVersion) ||
-      !Array.isArray(parsed.notes)
-    ) {
+    if (parsed.schemaVersion !== SPOTNOTE_SCHEMA_VERSION || !Array.isArray(parsed.notes)) {
       return null;
     }
     const notes = parsed.notes.filter(isValidStoredNote);

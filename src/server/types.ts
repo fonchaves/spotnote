@@ -16,7 +16,6 @@ export {
   type SpotnoteNote,
   type SpotnoteSchemaVersion,
   type SpotnoteStatusResponse,
-  SUPPORTED_SCHEMA_VERSIONS,
   UNTRUSTED_DATA_NOTICE,
   type ViewportInfo,
 } from '../shared/types.js';

@@ -60,29 +60,6 @@ describe('validateBatchPayload', () => {
     }
   });
 
-  it('accepts v1 payloads for backwards compatibility and rejects v2-only fields on v1', () => {
-    const v1Payload = { ...makeValidPayload(), schemaVersion: 1 };
-    const v1Result = validateBatchPayload(v1Payload);
-    assert.equal(v1Result.ok, true);
-    if (v1Result.ok) {
-      assert.equal(v1Result.data.schemaVersion, 1);
-    }
-
-    const v1WithAnchor = makeValidPayload();
-    (v1WithAnchor as { schemaVersion: number }).schemaVersion = 1;
-    (firstNote(v1WithAnchor).context as Record<string, unknown>).anchor = {
-      kind: 'id',
-      tag: 'section',
-      value: 'billing',
-      distance: 1,
-    };
-    const rejected = validateBatchPayload(v1WithAnchor);
-    assert.equal(rejected.ok, false);
-    if (!rejected.ok) {
-      assert.ok(rejected.issues.some((i) => i.path === 'notes[0].context.anchor'));
-    }
-  });
-
   it('validates optional v2 context.anchor strictly', () => {
     const valid = makeValidPayload();
     (firstNote(valid).context as Record<string, unknown>).anchor = {
@@ -161,14 +138,6 @@ describe('validateBatchPayload', () => {
       assert.deepEqual(res.data.notes[0]?.context.environment, ctx.environment);
       assert.deepEqual(res.data.notes[0]?.context.state, ctx.state);
       assert.deepEqual(res.data.notes[0]?.context.hostContext, ctx.hostContext);
-    }
-
-    // Rejects v2 fields on v1 payload
-    for (const field of ['environment', 'state', 'hostContext'] as const) {
-      const v1 = makeValidPayload();
-      (v1 as { schemaVersion: number }).schemaVersion = 1;
-      (firstNote(v1).context as Record<string, unknown>)[field] = ctx[field];
-      assert.equal(validateBatchPayload(v1).ok, false, `v1 must reject context.${field}`);
     }
 
     // Rejects non-allowlisted state attribute
@@ -260,11 +229,14 @@ describe('validateBatchPayload', () => {
     assert.equal(validateBatchPayload([]).ok, false);
     assert.equal(validateBatchPayload('hello').ok, false);
 
-    const wrongVersion = { ...makeValidPayload(), schemaVersion: 3 };
-    const result = validateBatchPayload(wrongVersion);
-    assert.equal(result.ok, false);
-    if (!result.ok) {
-      assert.ok(result.issues.some((i) => i.path === 'schemaVersion'));
+    for (const schemaVersion of [undefined, null, '2', 1, 3]) {
+      const result = validateBatchPayload({ schemaVersion, notes: [] });
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'UNSUPPORTED_SCHEMA_VERSION');
+      assert.deepEqual(
+        result.issues.map((issue) => issue.path),
+        ['schemaVersion'],
+      );
     }
   });
 

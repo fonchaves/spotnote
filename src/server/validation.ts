@@ -13,12 +13,11 @@ import {
   type NoteAnchor,
   type NoteAnchorKind,
   type NoteContext,
+  SPOTNOTE_SCHEMA_VERSION,
   type SpotnoteBatchRequest,
   type SpotnoteHostContext,
   type SpotnoteJsonValue,
   type SpotnoteNote,
-  type SpotnoteSchemaVersion,
-  SUPPORTED_SCHEMA_VERSIONS,
   type ValidationIssue,
   type ValidationLimits,
   type ViewportInfo,
@@ -67,7 +66,7 @@ const TAG_PATTERN = /^[a-z][a-z0-9-]*$/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const BATCH_KEYS = new Set(['schemaVersion', 'build', 'notes']);
 const NOTE_KEYS = new Set(['id', 'text', 'capturedAt', 'context']);
-const V1_CONTEXT_KEYS = new Set([
+const CONTEXT_KEYS = new Set([
   'tag',
   'role',
   'ariaLabel',
@@ -80,9 +79,6 @@ const V1_CONTEXT_KEYS = new Set([
   'htmlExcerpt',
   'boundingBox',
   'viewport',
-]);
-const V2_CONTEXT_KEYS = new Set([
-  ...V1_CONTEXT_KEYS,
   'anchor',
   'environment',
   'state',
@@ -97,7 +93,11 @@ const VIEWPORT_KEYS = new Set(['width', 'height', 'scrollX', 'scrollY', 'deviceP
 
 export type ValidationResult =
   | { ok: true; data: SpotnoteBatchRequest }
-  | { ok: false; issues: ValidationIssue[] };
+  | {
+      ok: false;
+      code: 'VALIDATION_ERROR' | 'UNSUPPORTED_SCHEMA_VERSION';
+      issues: ValidationIssue[];
+    };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -854,7 +854,6 @@ function validateHostContext(
 function validateContext(
   value: unknown,
   path: string,
-  schemaVersion: SpotnoteSchemaVersion,
   limits: ValidationLimits,
   issues: ValidationIssue[],
 ): NoteContext | null {
@@ -862,8 +861,7 @@ function validateContext(
     pushIssue(issues, path, 'Must be an object.');
     return null;
   }
-  const allowedKeys = schemaVersion === 1 ? V1_CONTEXT_KEYS : V2_CONTEXT_KEYS;
-  checkAllowedKeys(value, allowedKeys, path, issues);
+  checkAllowedKeys(value, CONTEXT_KEYS, path, issues);
 
   const rawTag = validateBoundedString(
     value.tag,
@@ -925,18 +923,10 @@ function validateContext(
     { maxLength: limits.maxHtmlExcerptLength, allowEmpty: true },
     issues,
   );
-  const anchor =
-    schemaVersion >= 2 ? validateAnchor(value.anchor, `${path}.anchor`, limits, issues) : undefined;
-  const environment =
-    schemaVersion >= 2
-      ? validateEnvironment(value.environment, `${path}.environment`, limits, issues)
-      : undefined;
-  const state =
-    schemaVersion >= 2 ? validateState(value.state, `${path}.state`, limits, issues) : undefined;
-  const hostContext =
-    schemaVersion >= 2
-      ? validateHostContext(value.hostContext, `${path}.hostContext`, limits, issues)
-      : undefined;
+  const anchor = validateAnchor(value.anchor, `${path}.anchor`, limits, issues);
+  const environment = validateEnvironment(value.environment, `${path}.environment`, limits, issues);
+  const state = validateState(value.state, `${path}.state`, limits, issues);
+  const hostContext = validateHostContext(value.hostContext, `${path}.hostContext`, limits, issues);
   const boundingBox = validateBoundingBox(value.boundingBox, `${path}.boundingBox`, issues);
   const viewport = validateViewport(value.viewport, `${path}.viewport`, issues);
 
@@ -1001,7 +991,6 @@ function validateContext(
 function validateNote(
   value: unknown,
   index: number,
-  schemaVersion: SpotnoteSchemaVersion,
   limits: ValidationLimits,
   issues: ValidationIssue[],
 ): SpotnoteNote | null {
@@ -1038,7 +1027,7 @@ function validateNote(
     capturedAt = value.capturedAt;
   }
 
-  const context = validateContext(value.context, `${path}.context`, schemaVersion, limits, issues);
+  const context = validateContext(value.context, `${path}.context`, limits, issues);
 
   if (id === null || text === null || capturedAt === null || context === null) {
     return null;
@@ -1071,21 +1060,20 @@ export function validateBatchPayload(
   if (!isPlainObject(payload)) {
     return {
       ok: false,
+      code: 'VALIDATION_ERROR',
       issues: [{ path: '$', message: 'Request body must be a JSON object.' }],
     };
   }
 
-  checkAllowedKeys(payload, BATCH_KEYS, '', issues);
-
-  const isSupportedVersion = SUPPORTED_SCHEMA_VERSIONS.includes(
-    payload.schemaVersion as SpotnoteSchemaVersion,
-  );
-  if (!isSupportedVersion) {
-    pushIssue(issues, 'schemaVersion', `Must be one of ${SUPPORTED_SCHEMA_VERSIONS.join(', ')}.`);
+  if (payload.schemaVersion !== SPOTNOTE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_SCHEMA_VERSION',
+      issues: [{ path: 'schemaVersion', message: `Must be ${SPOTNOTE_SCHEMA_VERSION}.` }],
+    };
   }
-  const effectiveVersion: SpotnoteSchemaVersion = isSupportedVersion
-    ? (payload.schemaVersion as SpotnoteSchemaVersion)
-    : 2;
+
+  checkAllowedKeys(payload, BATCH_KEYS, '', issues);
 
   let build: string | undefined;
   if (payload.build !== undefined) {
@@ -1102,7 +1090,7 @@ export function validateBatchPayload(
 
   if (!Array.isArray(payload.notes)) {
     pushIssue(issues, 'notes', 'Must be a non-empty array of notes.');
-    return { ok: false, issues };
+    return { ok: false, code: 'VALIDATION_ERROR', issues };
   }
 
   if (payload.notes.length === 0) {
@@ -1114,18 +1102,18 @@ export function validateBatchPayload(
   const validatedNotes: SpotnoteNote[] = [];
   const checkCount = Math.min(payload.notes.length, limits.maxNotesPerBatch);
   for (let i = 0; i < checkCount; i += 1) {
-    const note = validateNote(payload.notes[i], i, effectiveVersion, limits, issues);
+    const note = validateNote(payload.notes[i], i, limits, issues);
     if (note !== null) {
       validatedNotes.push(note);
     }
   }
 
   if (issues.length > 0) {
-    return { ok: false, issues };
+    return { ok: false, code: 'VALIDATION_ERROR', issues };
   }
 
   const data: SpotnoteBatchRequest = {
-    schemaVersion: effectiveVersion,
+    schemaVersion: SPOTNOTE_SCHEMA_VERSION,
     notes: validatedNotes,
   };
   if (build !== undefined) {

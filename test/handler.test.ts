@@ -795,6 +795,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
 
     const payload = call.payload;
     assert.equal(payload.schemaVersion, 2);
+    assert.equal(new Headers(call.init.headers).get('x-spotnote-schema-version'), '2');
     assert.equal(payload.batchId, 'batch-fixed-uuid');
     assert.equal(payload.submittedAt, '2026-12-02T02:00:00.000Z');
     assert.equal(payload.untrustedDataNotice, UNTRUSTED_DATA_NOTICE);
@@ -983,19 +984,24 @@ describe('createSpotnoteServer & createSpotnote', () => {
     }
   });
 
-  it('accepts v1 batch requests and forwards normalized v2 webhook payloads, redacting PII in v2 anchor fields', async () => {
+  it('rejects v1 batches without calling the webhook', async () => {
     const { server, capturedCalls } = createTestServer({ getUser: () => ADMIN_USER });
     await enableEmailViaAdmin(server, ADMIN_USER.email);
 
-    // 1. v1 request is accepted and normalized to schemaVersion 2 on webhook
-    const v1Res = await server.handler(makeNotesRequest(makeBatchBody({ schemaVersion: 1 })));
-    assert.equal(v1Res.status, 202);
-    assert.equal(capturedCalls.length, 1);
-    assert.equal(capturedCalls[0]?.payload.schemaVersion, 2);
-    const v1Headers = new Headers(capturedCalls[0]?.init.headers);
-    assert.equal(v1Headers.get('x-spotnote-schema-version'), '2');
+    const response = await server.handler(makeNotesRequest(makeBatchBody({ schemaVersion: 1 })));
+    assert.equal(response.status, 400);
+    const body = (await response.json()) as {
+      error: { code: string; details: Array<{ path: string }> };
+    };
+    assert.equal(body.error.code, 'UNSUPPORTED_SCHEMA_VERSION');
+    assert.equal(body.error.details[0]?.path, 'schemaVersion');
+    assert.equal(capturedCalls.length, 0);
+  });
 
-    // 2. v2 request with PII in anchor is redacted server-side
+  it('redacts PII in v2 context fields before forwarding', async () => {
+    const { server, capturedCalls } = createTestServer({ getUser: () => ADMIN_USER });
+    await enableEmailViaAdmin(server, ADMIN_USER.email);
+
     const v2Batch = makeBatchBody();
     const note = v2Batch.notes[0];
     assert.ok(note);
@@ -1008,7 +1014,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
     };
     const v2Res = await server.handler(makeNotesRequest(v2Batch));
     assert.equal(v2Res.status, 202);
-    assert.deepEqual(capturedCalls[1]?.payload.notes[0]?.context.anchor, {
+    assert.deepEqual(capturedCalls[0]?.payload.notes[0]?.context.anchor, {
       kind: 'heading',
       tag: 'h2',
       value: 'Account [REDACTED]',
@@ -1016,7 +1022,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
       distance: 1,
     });
 
-    // 3. v2 environment, state, and hostContext are validated and PII-redacted server-side
+    // The environment, state, and hostContext are validated and PII-redacted server-side
     const v2ContextBatch = makeBatchBody();
     const ctxNote = v2ContextBatch.notes[0];
     assert.ok(ctxNote);
@@ -1044,7 +1050,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
     };
     const v2CtxRes = await server.handler(makeNotesRequest(v2ContextBatch));
     assert.equal(v2CtxRes.status, 202);
-    const forwardedCtx = capturedCalls[2]?.payload.notes[0]?.context;
+    const forwardedCtx = capturedCalls[1]?.payload.notes[0]?.context;
     assert.deepEqual(forwardedCtx?.environment, {
       lang: 'pt-BR',
       colorScheme: 'dark',
@@ -1066,7 +1072,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
       nested: { owner: 'CPF [REDACTED]', tags: ['beta', '[REDACTED]'] },
     });
 
-    // 4. Reapplies schema length and byte bounds when repeated short PII matches expand to [REDACTED]
+    // Reapplies schema length and byte bounds when repeated short PII matches expand to [REDACTED]
     const repeatedEmails125 = Array.from({ length: 18 }, () => 'a@b.co').join(' ');
     assert.equal(repeatedEmails125.length, 125);
     const repeatedEmails62 = Array.from({ length: 9 }, () => 'a@b.co').join(' ');
@@ -1102,7 +1108,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
 
     const expRes = await server.handler(makeNotesRequest(expandingBatch));
     assert.equal(expRes.status, 202);
-    const expCtx = capturedCalls[3]?.payload.notes[0]?.context;
+    const expCtx = capturedCalls[2]?.payload.notes[0]?.context;
     assert.ok(expCtx?.anchor);
     assert.ok(expCtx.anchor.value.length <= 128, `anchor.value len=${expCtx.anchor.value.length}`);
     assert.ok(!expCtx.anchor.value.includes('a@b.co'));
@@ -1124,7 +1130,7 @@ describe('createSpotnoteServer & createSpotnote', () => {
       'hostContext must remain <= 2048 UTF-8 bytes after redaction',
     );
 
-    // 5. Enforces URL/route caps at component boundaries without breaking percent-encoding on query redaction
+    // Enforces URL/route caps at component boundaries without breaking percent-encoding on query redaction
     const tightServer = createTestServer({
       getUser: () => ADMIN_USER,
       allowedQueryParams: ['tab', 'q'],

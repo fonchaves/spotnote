@@ -17,7 +17,7 @@
   "properties": {
     "schemaVersion": {
       "const": 2,
-      "description": "Payload schema version (v2). The server accepts both v1 and v2 client batch requests and forwards normalized v2 webhook payloads."
+      "description": "The widget and server support only schema version 2."
     },
     "batchId": {
       "type": "string",

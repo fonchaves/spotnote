@@ -7,10 +7,13 @@ This document defines the HTTP contracts for `@fonchaves/spotnote`:
 
 The machine-readable JSON Schema for the webhook payload is at [webhook-payload.schema.json](./webhook-payload.schema.json).
 
-## Schema Versioning & Backwards Compatibility
+## Versioning
 
-- **Current version:** `schemaVersion: 2` (emitted by the widget and forwarded by the server to `SPOTNOTE_WEBHOOK_URL` with `X-Spotnote-Schema-Version: 2`).
-- **Backwards compatibility:** `POST /api/spotnote/notes` accepts both `schemaVersion: 1` (from older browser tabs during rolling deploys) and `schemaVersion: 2`. Every v2 addition (`context.anchor`, `context.environment`, `context.state`, `context.hostContext`) is optional; accepted v1 payloads are validated against strict v1 fields and forwarded to the webhook as normalized `schemaVersion: 2` payloads.
+The browser request and webhook body both include `schemaVersion`. The webhook also sends the same value in the `X-Spotnote-Schema-Version` header. Today, only version 2 is supported. The widget ignores saved failed batches with a missing or different version.
+
+Adding optional fields keeps the version unchanged. An incompatible change increments it (the next version is 3) and ships in a breaking package release. Release notes warn webhook receivers about the change.
+
+For one release cycle after a future bump, the server will accept both the current and previous versions from browsers so open tabs can keep working during rolling deployments. It will normalize incoming batches to the current version. The webhook always emits the current version.
 
 ## Security Warning: Untrusted User Input
 
@@ -174,7 +177,7 @@ All limits are configurable via `limits` in `createSpotnote` / `createSpotnoteSe
 | `context.state`                   | `10` entries, `16` allowlisted attrs/entry, values `<= 64` chars (widget `32`)                    |
 | `context.hostContext`             | `2048` UTF-8 bytes, depth `<= 4`, `50` total keys, keys `<= 64`, strings `<= 256`, arrays `<= 32` |
 
-Unknown properties are rejected (`additionalProperties: false`). On `schemaVersion: 1` requests, v2-only context fields are rejected. In `context.anchor`, `selector` is emitted only when `document.querySelectorAll(selector)` uniquely resolves to that anchor element; when no unique candidate exists, `kind`, `tag`, `value`, and `distance` are preserved with `selector` omitted.
+Unknown properties are rejected (`additionalProperties: false`). In `context.anchor`, `selector` is emitted only when `document.querySelectorAll(selector)` uniquely resolves to that anchor element; when no unique candidate exists, `kind`, `tag`, `value`, and `distance` are preserved with `selector` omitted.
 
 ---
 
@@ -291,19 +294,20 @@ Error response shape:
 }
 ```
 
-| HTTP Status | Error `code`             | Meaning                                                                           |
-| ----------- | ------------------------ | --------------------------------------------------------------------------------- |
-| `400`       | `INVALID_JSON`           | Request body could not be parsed as JSON                                          |
-| `400`       | `VALIDATION_ERROR`       | Payload failed strict schema or field-size validation (`details[]` included)      |
-| `401`       | `UNAUTHORIZED`           | `getUser(request)` returned `null` (not signed in)                                |
-| `403`       | `FORBIDDEN`              | User is not enabled in SQLite, lacks `isAdmin: true`, or failed same-origin check |
-| `403`       | `CSRF_INVALID`           | Admin `POST` failed same-origin or double-submit CSRF token validation            |
-| `404`       | `NOT_FOUND`              | Unknown subpath under the Spotnote mount                                          |
-| `405`       | `METHOD_NOT_ALLOWED`     | Unsupported HTTP method for the target subpath                                    |
-| `413`       | `PAYLOAD_TOO_LARGE`      | Raw body exceeded `limits.maxBodyBytes` (or admin form byte limit)                |
-| `415`       | `UNSUPPORTED_MEDIA_TYPE` | Missing or unsupported `Content-Type` header                                      |
-| `429`       | `RATE_LIMITED`           | Per-user rate limit exceeded (`Retry-After` and `X-RateLimit-*` headers set)      |
-| `500`       | `INTERNAL_ERROR`         | `getUser(request)` threw / returned invalid user fields, or `project` is unset    |
-| `502`       | `UPSTREAM_ERROR`         | Upstream webhook returned non-2xx or failed at network level                      |
-| `503`       | `SERVICE_UNAVAILABLE`    | Store, rate-limit store, or `SPOTNOTE_WEBHOOK_URL` unavailable/misconfigured      |
-| `504`       | `UPSTREAM_TIMEOUT`       | Upstream webhook exceeded `webhookTimeoutMs`                                      |
+| HTTP Status | Error `code`                 | Meaning                                                                                 |
+| ----------- | ---------------------------- | --------------------------------------------------------------------------------------- |
+| `400`       | `INVALID_JSON`               | Request body could not be parsed as JSON                                                |
+| `400`       | `UNSUPPORTED_SCHEMA_VERSION` | Missing or unsupported `schemaVersion`. The widget prompts the user to reload the page. |
+| `400`       | `VALIDATION_ERROR`           | Payload failed strict schema or field-size validation (`details[]` included)            |
+| `401`       | `UNAUTHORIZED`               | `getUser(request)` returned `null` (not signed in)                                      |
+| `403`       | `FORBIDDEN`                  | User is not enabled in SQLite, lacks `isAdmin: true`, or failed same-origin check       |
+| `403`       | `CSRF_INVALID`               | Admin `POST` failed same-origin or double-submit CSRF token validation                  |
+| `404`       | `NOT_FOUND`                  | Unknown subpath under the Spotnote mount                                                |
+| `405`       | `METHOD_NOT_ALLOWED`         | Unsupported HTTP method for the target subpath                                          |
+| `413`       | `PAYLOAD_TOO_LARGE`          | Raw body exceeded `limits.maxBodyBytes` (or admin form byte limit)                      |
+| `415`       | `UNSUPPORTED_MEDIA_TYPE`     | Missing or unsupported `Content-Type` header                                            |
+| `429`       | `RATE_LIMITED`               | Per-user rate limit exceeded (`Retry-After` and `X-RateLimit-*` headers set)            |
+| `500`       | `INTERNAL_ERROR`             | `getUser(request)` threw / returned invalid user fields, or `project` is unset          |
+| `502`       | `UPSTREAM_ERROR`             | Upstream webhook returned non-2xx or failed at network level                            |
+| `503`       | `SERVICE_UNAVAILABLE`        | Store, rate-limit store, or `SPOTNOTE_WEBHOOK_URL` unavailable/misconfigured            |
+| `504`       | `UPSTREAM_TIMEOUT`           | Upstream webhook exceeded `webhookTimeoutMs`                                            |

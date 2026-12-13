@@ -1171,7 +1171,7 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     );
   });
 
-  it('supports optional getContext() property (including pre-upgrade) and restores persisted v1 failed batches', async () => {
+  it('supports optional getContext() property (including pre-upgrade)', async () => {
     domEnv.win.document.body.innerHTML = `<button id="plan-btn">Upgrade</button>`;
     const planBtn = domEnv.win.document.getElementById('plan-btn') as unknown as Element | null;
     assert.ok(planBtn);
@@ -1205,8 +1205,30 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     const plainNote = plainWidget.addNoteForElement(planBtn, 'No host context');
     assert.equal(plainNote.context.hostContext, undefined);
     plainWidget.remove();
+  });
 
-    // Persisted v1 failed batch still restores cleanly on a v2 widget
+  for (const [locale, reloadPrompt] of [
+    ['pt-BR', 'Recarregue a página'],
+    ['en', 'Reload the page'],
+    ['es', 'Recarga la página'],
+  ] as const) {
+    it(`prompts users to reload in ${locale} when the schema version is unsupported`, async () => {
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      mockRect(domEnv.win, button);
+      const widget = await createWidget({ endpoint: '/api/spotnote/notes', locale });
+      widget.addNoteForElement(button, 'Review this button');
+      widget.fetchImpl = async () =>
+        Response.json({ error: { code: 'UNSUPPORTED_SCHEMA_VERSION' } }, { status: 400 });
+
+      assert.equal(await widget.sendBatch(), false);
+      const errorBox = widget.shadowRoot?.querySelector('.sn-error-box');
+      assert.equal(errorBox?.getAttribute('data-open'), 'true');
+      assert.ok(errorBox?.textContent?.includes(reloadPrompt));
+    });
+  }
+
+  it('discards persisted v1 failed batches', async () => {
     const storageKey = 'spotnote:test-v1-restore';
     domEnv.win.localStorage.setItem(
       storageKey,
@@ -1238,7 +1260,6 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
       'storage-key': storageKey,
       locale: 'en',
     });
-    assert.equal(restored.notes.length, 1);
-    assert.equal(restored.notes[0]?.text, 'Legacy v1 note');
+    assert.equal(restored.notes.length, 0);
   });
 });

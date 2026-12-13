@@ -24,6 +24,8 @@ export const PT_BR_LABELS: SpotnoteLabels = {
     FORBIDDEN: 'Você não tem permissão para enviar notas neste aplicativo.',
     RATE_LIMITED: 'Muitos envios em sequência. Aguarde um momento e tente novamente.',
     PAYLOAD_TOO_LARGE: 'O lote de notas excede o tamanho máximo permitido.',
+    UNSUPPORTED_SCHEMA_VERSION:
+      'Recarregue a página para atualizar o Spotnote antes de enviar as notas.',
     VALIDATION_ERROR: 'Uma ou mais notas são inválidas. Revise e tente novamente.',
     UPSTREAM_TIMEOUT: 'O servidor demorou para responder. Tente novamente.',
     UPSTREAM_ERROR: 'Falha ao encaminhar as notas. Tente novamente.',
@@ -57,6 +59,7 @@ export const EN_LABELS: SpotnoteLabels = {
     FORBIDDEN: 'You do not have permission to submit notes in this app.',
     RATE_LIMITED: 'Too many submissions. Please wait a moment and try again.',
     PAYLOAD_TOO_LARGE: 'This batch exceeds the maximum allowed payload size.',
+    UNSUPPORTED_SCHEMA_VERSION: 'Reload the page to update Spotnote before sending notes.',
     VALIDATION_ERROR: 'One or more notes are invalid. Please review and try again.',
     UPSTREAM_TIMEOUT: 'The server timed out while forwarding your notes. Please retry.',
     UPSTREAM_ERROR: 'Failed to forward notes upstream. Please retry.',
@@ -90,6 +93,8 @@ export const ES_LABELS: SpotnoteLabels = {
     FORBIDDEN: 'No tienes permiso para enviar notas en esta aplicación.',
     RATE_LIMITED: 'Demasiados envíos seguidos. Espera un momento e inténtalo de nuevo.',
     PAYLOAD_TOO_LARGE: 'El lote de notas supera el tamaño máximo permitido.',
+    UNSUPPORTED_SCHEMA_VERSION:
+      'Recarga la página para actualizar Spotnote antes de enviar las notas.',
     VALIDATION_ERROR: 'Una o más notas no son válidas. Revísalas e inténtalo de nuevo.',
     UPSTREAM_TIMEOUT: 'El servidor tardó demasiado en responder. Inténtalo de nuevo.',
     UPSTREAM_ERROR: 'No se pudieron reenviar las notas. Inténtalo de nuevo.',

@@ -44,7 +44,6 @@ export {
   type SpotnoteSuccessBody,
   type SpotnoteUser,
   type SpotnoteWebhookPayload,
-  SUPPORTED_SCHEMA_VERSIONS,
   UNTRUSTED_DATA_NOTICE,
   type ValidationIssue,
   type ValidationLimits,

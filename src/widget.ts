@@ -88,7 +88,6 @@ export {
   type SpotnoteStatusResponse,
   type SpotnoteTheme,
   type SpotnoteWidgetPosition,
-  SUPPORTED_SCHEMA_VERSIONS,
   type ViewportInfo,
 } from './widget/types.js';
 export { normalizeBasePath, registerSpotnoteWidget, SpotnoteWidget };
