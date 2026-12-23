@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/fonchaves/spotnote/compare/v0.7.0...v0.8.0) (2026-12-23)
+
+
+### Features
+
+* sign webhook calls with an optional Standard Webhooks secret ([#47](https://github.com/fonchaves/spotnote/issues/47)) ([d794e78](https://github.com/fonchaves/spotnote/commit/d794e78b7cc8b947e0ba557649ba4f1f52b5c056))
+
 ## [0.7.0](https://github.com/fonchaves/spotnote/compare/v0.6.0...v0.7.0) (2026-12-13)
 
 
