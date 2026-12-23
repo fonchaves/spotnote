@@ -44,6 +44,7 @@ For one release cycle after a future bump, the server will accept both the curre
   - In `context.state`, only explicitly allowlisted standard ARIA/HTML and headless UI library state attributes are captured (`aria-expanded`, `aria-pressed`, `aria-selected`, `aria-current`, `aria-disabled`, `open`, `disabled`, `data-state`, `data-open`, `data-closed`, `data-expanded`, `data-collapsed`, `data-pressed`, `data-selected`, `data-active`, `data-current`, `data-disabled`, `data-orientation`, `data-side`, `data-align`, `data-popup-open`, `data-panel-open`), with values PII-redacted before truncation.
   - `href`/`src` values have embedded credentials, query strings, and fragments stripped, `data:`/`mailto:`/`tel:` URIs are redacted, and `<script>`, `<style>`, `<noscript>`, `<template>`, and HTML comments are stripped.
   - Optional host `getContext()` output is validated as a plain JSON object (no functions, non-finite numbers, class instances, circular references, or prototype-pollution keys), depth-capped (4), key-capped (50), string-capped (256), array-capped (32), and byte-capped (2048 UTF-8 bytes), with PII patterns redacted before forwarding.
+- **Signing secret confidentiality:** `SPOTNOTE_WEBHOOK_SECRET` is server-only and never appears in errors, logs, responses, or webhook requests.
 - **Webhook URL confidentiality:** `SPOTNOTE_WEBHOOK_URL` is read from server configuration only and is never sent to the browser or echoed in error responses.
 
 ---
@@ -190,6 +191,27 @@ Headers sent to the webhook:
 - `X-Spotnote-Batch-Id: <batchId>`
 - `X-Spotnote-Schema-Version: 2`
 - `Authorization: Bearer <SPOTNOTE_WEBHOOK_TOKEN>` (when `SPOTNOTE_WEBHOOK_TOKEN` is set, unless overridden by `webhookHeaders`)
+- `webhook-id`, `webhook-timestamp`, `webhook-signature` (only when a signing secret is set; see below)
+
+### Webhook signing
+
+Signing is optional and follows the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md). Set the `webhookSecret` option or `SPOTNOTE_WEBHOOK_SECRET` (the option wins) to `whsec_` followed by the standard, padded base64 of 24 to 64 random bytes. When blank or unset, requests carry none of these headers.
+
+| Header              | Value                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `webhook-id`        | `msg_` + base64url SHA-256 of the project, reporter user ID, and notes as sent in the body                 |
+| `webhook-timestamp` | Send time in Unix seconds                                                                                  |
+| `webhook-signature` | `v1,` + base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<raw body>`, keyed with the decoded secret |
+
+`webhookHeaders` cannot override these three headers. A malformed secret throws at construction when passed as an option; from the environment, `/notes` answers `503` and nothing is sent.
+
+Spotnote only signs. A receiver that wants the protection must:
+
+- Verify the signature over the raw body bytes, using a constant-time comparison.
+- Reject requests without the three headers, and timestamps outside its tolerance (for example, 5 minutes).
+- Remember the `webhook-id` of each delivery it has processed, at least for that tolerance, and ignore repeats.
+
+`webhook-id` stays the same when the same user resubmits the same notes, such as a retry after a timeout, even though `batchId` and `submittedAt` are new. It is computed after server-side sanitization, so it reveals nothing about redacted or stripped values, and submissions that differ only in those values share one ID. Record an ID only once processing succeeds, so that a retry of a failed delivery is not dropped.
 
 Body (`SpotnoteWebhookPayload`, validated against [webhook-payload.schema.json](./webhook-payload.schema.json)):
 
@@ -309,5 +331,5 @@ Error response shape:
 | `429`       | `RATE_LIMITED`               | Per-user rate limit exceeded (`Retry-After` and `X-RateLimit-*` headers set)            |
 | `500`       | `INTERNAL_ERROR`             | `getUser(request)` threw / returned invalid user fields, or `project` is unset          |
 | `502`       | `UPSTREAM_ERROR`             | Upstream webhook returned non-2xx or failed at network level                            |
-| `503`       | `SERVICE_UNAVAILABLE`        | Store, rate-limit store, or `SPOTNOTE_WEBHOOK_URL` unavailable/misconfigured            |
+| `503`       | `SERVICE_UNAVAILABLE`        | Store or rate-limit store unavailable, or webhook URL or signing secret misconfigured   |
 | `504`       | `UPSTREAM_TIMEOUT`           | Upstream webhook exceeded `webhookTimeoutMs`                                            |

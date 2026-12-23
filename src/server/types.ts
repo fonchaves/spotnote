@@ -167,6 +167,11 @@ export interface SpotnoteServerOptions {
   getUser: GetUserFn;
   /** Server-only Orca webhook URL. Defaults to `process.env.SPOTNOTE_WEBHOOK_URL`. */
   webhookUrl?: string;
+  /**
+   * Server-only Standard Webhooks signing secret (`whsec_<base64>`, 24 to 64 key bytes).
+   * Defaults to `process.env.SPOTNOTE_WEBHOOK_SECRET`; requests are unsigned when blank or unset.
+   */
+  webhookSecret?: string;
   /** Optional extra headers for webhook requests (defaults to Bearer `$SPOTNOTE_WEBHOOK_TOKEN` if set). */
   webhookHeaders?:
     | Record<string, string>

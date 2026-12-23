@@ -83,11 +83,16 @@ SPOTNOTE_DB_PATH="/var/lib/spotnote/spotnote.sqlite"
 # Optional (server-only)
 SPOTNOTE_APP_REPO="my-org/my-app"
 SPOTNOTE_WEBHOOK_TOKEN=""
+# Signs webhook calls (Standard Webhooks). Generate with:
+#   echo "whsec_$(openssl rand -base64 32)"
+SPOTNOTE_WEBHOOK_SECRET=""
 SPOTNOTE_PROJECT="my-app"
 
 # Optional (public): build identifier included in submitted batches
 NEXT_PUBLIC_APP_BUILD="2026.12.02-abc1234"
 ```
+
+When `SPOTNOTE_WEBHOOK_SECRET` (or the `webhookSecret` option, which wins) is set, every webhook call is signed so the receiver can check who sent it and reject replays. Spotnote only signs; the receiver must verify. A malformed secret makes `/notes` answer `503` instead of sending unsigned. See [webhook signing](./docs/payload.md#webhook-signing).
 
 ---
 
@@ -108,6 +113,7 @@ services:
   web:
     environment:
       SPOTNOTE_WEBHOOK_URL: ${SPOTNOTE_WEBHOOK_URL}
+      SPOTNOTE_WEBHOOK_SECRET: ${SPOTNOTE_WEBHOOK_SECRET:-}
       SPOTNOTE_DB_PATH: /var/lib/spotnote/spotnote.sqlite
     volumes:
       - spotnote-data:/var/lib/spotnote

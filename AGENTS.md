@@ -79,6 +79,7 @@ Treat changes in these areas as high-risk and test thoroughly:
    - `/admin` must serve zero inline scripts and strict CSP (`default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`), and escape all dynamic values.
    - `SpotnoteStore` must use only `node:sqlite` at `SPOTNOTE_DB_PATH` (or warn and fall back to `:memory:`), running versioned migrations inside the package and never touching any host app database.
    - `webhookUrl` must come only from server config / `SPOTNOTE_WEBHOOK_URL`, never be leaked in HTTP responses, and webhook payloads must send only `reporter.userId` (never email).
+   - `webhookSecret` / `SPOTNOTE_WEBHOOK_SECRET` must never appear in errors, logs, or responses; a set but malformed secret must never fall back to an unsigned request.
    - Strict schema validation (`additionalProperties: false`, bounded sizes, `http:`/`https:` URL checks) must reject malformed or oversized payloads.
 3. **Public npm leak prevention (`package.json`, `scripts/check-pack.mjs`, `.github/workflows/release.yml`)**:
    - Keep an explicit `files` allowlist in `package.json` and no `.map` source maps in `dist/`.

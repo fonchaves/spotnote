@@ -10,6 +10,7 @@ import {
   verifySameOrigin,
 } from './csrf.js';
 import { MemoryRateLimitStore } from './rate-limit.js';
+import { computeWebhookId, decodeWebhookSecret, signWebhook } from './signing.js';
 import { normalizeEmail, SpotnoteStore } from './store.js';
 import {
   type NoteContext,
@@ -566,6 +567,10 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
   // so builds (e.g. `next build`) succeed before runtime env vars are injected.
   const explicitWebhookUrl =
     options.webhookUrl !== undefined ? validateWebhookUrl(options.webhookUrl) : undefined;
+  // Same split for the signing secret. A blank value means "not set".
+  const explicitSigningKey = options.webhookSecret?.trim()
+    ? decodeWebhookSecret(options.webhookSecret)
+    : undefined;
 
   const limits = resolveValidationLimits(options.limits);
   const rateLimitCount = options.rateLimit?.limit ?? DEFAULT_RATE_LIMIT;
@@ -637,6 +642,14 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       return null;
     }
     return validateWebhookUrl(envUrl);
+  }
+
+  function resolveRuntimeSigningKey(): Buffer | null {
+    if (explicitSigningKey) {
+      return explicitSigningKey;
+    }
+    const envSecret = process.env.SPOTNOTE_WEBHOOK_SECRET?.trim();
+    return envSecret ? decodeWebhookSecret(envSecret) : null;
   }
 
   async function resolveWebhookHeaders(): Promise<Record<string, string>> {
@@ -792,8 +805,10 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
     }
 
     let webhookUrl: string | null;
+    let signingKey: Buffer | null;
     try {
       webhookUrl = resolveRuntimeWebhookUrl();
+      signingKey = resolveRuntimeSigningKey();
     } catch (error) {
       onError(error, { stage: 'config' });
       return errorResponse(
@@ -859,10 +874,21 @@ export function createSpotnoteServer(options: SpotnoteServerOptions): SpotnoteSe
       headers.set('x-spotnote-batch-id', batchId);
       headers.set('x-spotnote-schema-version', String(SPOTNOTE_SCHEMA_VERSION));
 
+      // Serialize once: the signature must cover exactly the bytes sent.
+      const body = JSON.stringify(webhookPayload);
+      if (signingKey) {
+        const webhookId = computeWebhookId(project, auth.user.id, sanitizedNotes);
+        const signed = signWebhook(signingKey, webhookId, Math.floor(now() / 1_000), body);
+        // set() is case-insensitive, so webhookHeaders cannot override these.
+        for (const [name, value] of Object.entries(signed)) {
+          headers.set(name, value);
+        }
+      }
+
       const upstreamResponse = await fetchImpl(webhookUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify(webhookPayload),
+        body,
         redirect: 'error',
         signal: AbortSignal.timeout(webhookTimeoutMs),
       });
