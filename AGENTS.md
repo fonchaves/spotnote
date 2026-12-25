@@ -4,7 +4,7 @@ Instructions for AI coding agents and bots working in `fonchaves/spotnote`.
 
 ## Purpose
 
-`spotnote` is a single self-contained, zero-dependency, MIT-licensed public npm package (`@fonchaves/spotnote`) that lets permitted users of a running web app point at DOM elements, attach notes to them, and send the batch through a host-mounted route handler to a project's webhook, whose receiver (for example, a bot) turns each note into an issue.
+`spotnote` is a single self-contained, zero-dependency, MPL-2.0-licensed public npm package (`@fonchaves/spotnote`) that lets permitted users of a running web app point at DOM elements, attach notes to them, and send the batch through a host-mounted route handler to a project's webhook, whose receiver (for example, a bot) turns each note into an issue.
 
 ## Repository Layout
 
