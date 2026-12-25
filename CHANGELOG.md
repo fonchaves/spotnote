@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/fonchaves/spotnote/compare/v0.8.0...v0.9.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* Spotnote is now licensed under MPL-2.0. Versions up to 0.8.0 stay available under MIT.
+
+### Features
+
+* change the license from MIT to MPL-2.0 ([#2](https://github.com/fonchaves/spotnote/issues/2)) ([a4f0c77](https://github.com/fonchaves/spotnote/commit/a4f0c77fc9ffbe9719328b27f3f758def9e1edf7))
+
 ## [0.8.0](https://github.com/fonchaves/spotnote/compare/v0.7.0...v0.8.0) (2026-12-23)
 
 

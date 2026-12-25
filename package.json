@@ -1,6 +1,6 @@
 {
   "name": "@fonchaves/spotnote",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Self-contained element notes widget, React component, Next.js/Fetch server handler, SQLite admin UI, and webhook forwarder.",
   "keywords": [
     "feedback",
