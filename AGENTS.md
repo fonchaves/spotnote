@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Instructions for AI coding agents and Orca bots working in `fonchaves/spotnote`.
+Instructions for AI coding agents and bots working in `fonchaves/spotnote`.
 
 ## Purpose
 
-`spotnote` is a single self-contained, zero-dependency, MIT-licensed public npm package (`@fonchaves/spotnote`) that lets permitted users of a running web app point at DOM elements, attach notes to them, and send the batch through a host-mounted route handler to a project's Orca bot, which creates one GitHub issue per note.
+`spotnote` is a single self-contained, zero-dependency, MIT-licensed public npm package (`@fonchaves/spotnote`) that lets permitted users of a running web app point at DOM elements, attach notes to them, and send the batch through a host-mounted route handler to a project's webhook, whose receiver (for example, a bot) turns each note into an issue.
 
 ## Repository Layout
 
@@ -14,9 +14,12 @@ Instructions for AI coding agents and Orca bots working in `fonchaves/spotnote`.
 │   ├── ci.yml                      # Lint, typecheck, build, test, and pack check on PRs and main
 │   └── release.yml                 # release-please + gitleaks + npm OIDC trusted publishing
 ├── docs/
+│   ├── configuration.md            # Env vars, SQLite, admin, theming, CSP, other frameworks, removal
+│   ├── privacy.md                  # What is captured, redacted, and masked
 │   ├── payload.md                  # Widget/server/webhook contracts and security notes
-│   ├── publishing.md               # npmjs.com OIDC trusted publishing & leak-prevention guide
-│   └── webhook-payload.schema.json # JSON Schema (Draft 2020-12) for Orca bot payloads
+│   ├── publishing.md               # Releases, npm OIDC trusted publishing, and leak prevention
+│   ├── readme/                     # README images
+│   └── webhook-payload.schema.json # JSON Schema (Draft 2020-12) for webhook payloads
 ├── examples/nextjs/                # Minimal 3-step Next.js App Router integration reference
 ├── scripts/
 │   ├── build.mjs                   # Builds dist/ ESM + declarations + IIFE widget bundle
@@ -32,8 +35,10 @@ Instructions for AI coding agents and Orca bots working in `fonchaves/spotnote`.
 │   └── server/                     # Handler, validation, rate limit, node:sqlite store, CSRF, admin HTML
 ├── test/                           # Unit & integration tests using node:test + happy-dom
 ├── AGENTS.md
+├── CONTRIBUTING.md
 ├── LICENSE
-└── README.md
+├── README.md
+└── SECURITY.md
 ```
 
 ## Checks to Run Locally

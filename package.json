@@ -2,7 +2,24 @@
   "name": "@fonchaves/spotnote",
   "version": "0.8.0",
   "description": "Self-contained element notes widget, React component, Next.js/Fetch server handler, SQLite admin UI, and webhook forwarder.",
+  "keywords": [
+    "feedback",
+    "feedback-widget",
+    "bug-report",
+    "annotations",
+    "web-component",
+    "react",
+    "nextjs",
+    "webhook",
+    "github-issues",
+    "qa"
+  ],
+  "homepage": "https://github.com/fonchaves/spotnote#readme",
+  "bugs": {
+    "url": "https://github.com/fonchaves/spotnote/issues"
+  },
   "license": "MIT",
+  "author": "Leandro F. Chaves",
   "type": "module",
   "sideEffects": [
     "./dist/widget.js",

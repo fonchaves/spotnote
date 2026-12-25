@@ -165,7 +165,7 @@ export interface SpotnoteServerOptions {
   build?: string;
   /** Host app session lookup returning `{ id, email, isAdmin }` (verified email only) or `null`. */
   getUser: GetUserFn;
-  /** Server-only Orca webhook URL. Defaults to `process.env.SPOTNOTE_WEBHOOK_URL`. */
+  /** Server-only webhook URL. Defaults to `process.env.SPOTNOTE_WEBHOOK_URL`. */
   webhookUrl?: string;
   /**
    * Server-only Standard Webhooks signing secret (`whsec_<base64>`, 24 to 64 key bytes).

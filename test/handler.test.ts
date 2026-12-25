@@ -415,7 +415,9 @@ describe('createSpotnoteServer & createSpotnote', () => {
       getUser: () => activeUser,
     });
 
-    const getRes = await server.handler(new Request('https://beta.my-app.example/api/spotnote/admin'));
+    const getRes = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin'),
+    );
     assert.equal(getRes.status, 200);
     assert.equal(getRes.headers.get('content-security-policy'), ADMIN_CSP_HEADER);
     assert.equal(getRes.headers.get('referrer-policy'), ADMIN_REFERRER_POLICY);
@@ -638,7 +640,9 @@ describe('createSpotnoteServer & createSpotnote', () => {
     const { server } = createTestServer({ getUser: () => ADMIN_USER });
     await enableEmailViaAdmin(server, 'very-long-user-email-address@subdomain.example.com');
 
-    const getRes = await server.handler(new Request('https://beta.my-app.example/api/spotnote/admin'));
+    const getRes = await server.handler(
+      new Request('https://beta.my-app.example/api/spotnote/admin'),
+    );
     assert.equal(getRes.status, 200);
     assert.equal(getRes.headers.get('content-security-policy'), ADMIN_CSP_HEADER);
     const html = await getRes.text();
