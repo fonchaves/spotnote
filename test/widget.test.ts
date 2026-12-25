@@ -933,7 +933,7 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     const tagName = `spotnote-widget-theme-${Math.random().toString(36).slice(2, 8)}`;
     mod.registerSpotnoteWidget(tagName);
 
-    // Offsets, safe-area-insets, and z-index (#17)
+    // Offsets, safe-area-insets, and z-index
     assert.ok(WIDGET_STYLES.includes('var(--spotnote-offset-x, 16px)'));
     assert.ok(WIDGET_STYLES.includes('var(--spotnote-offset-y, 16px)'));
     assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-bottom, 0px)'));
@@ -942,7 +942,7 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.ok(WIDGET_STYLES.includes('env(safe-area-inset-right, 0px)'));
     assert.ok(WIDGET_STYLES.includes('var(--spotnote-z-index, 2147483640)'));
 
-    // Theme tokens and prefers-color-scheme (#18)
+    // Theme tokens and prefers-color-scheme
     assert.ok(WIDGET_STYLES.includes(':host([theme="dark"])'));
     assert.ok(WIDGET_STYLES.includes('@media (prefers-color-scheme: dark)'));
     assert.ok(WIDGET_STYLES.includes(':host(:not([theme="light"]))'));
@@ -996,7 +996,7 @@ describe('<spotnote-widget> lifecycle, inspect mode, persistence, and retry', ()
     assert.equal(inspectBtn?.textContent, ES_LABELS.inspectButton);
   });
 
-  it('upgrades pre-existing JS properties set before customElements.define() (#16)', async () => {
+  it('upgrades pre-existing JS properties set before customElements.define()', async () => {
     const mod = (await import(
       `../src/widget/spotnote-widget.js?t=${Date.now()}-${Math.random()}`
     )) as typeof import('../src/widget/spotnote-widget.js');

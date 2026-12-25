@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Spotnote</title>
+  <rect width="128" height="128" rx="28" fill="#0f172a"/>
+  <rect x="26" y="50" width="62" height="50" rx="10" stroke="#eef2f7" stroke-width="8"/>
+  <path d="M42 75h28" stroke="#eef2f7" stroke-width="8"/>
+  <circle cx="88" cy="46" r="19" fill="#2563eb" stroke="#0f172a" stroke-width="6"/>
+  <circle cx="88" cy="46" r="5" fill="#fff"/>
+</svg>
