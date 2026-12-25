@@ -143,4 +143,8 @@ Spotnote is before 1.0, so a minor version can bring a breaking change. The chan
 
 ## License
 
-[MIT](LICENSE)
+[MPL-2.0](LICENSE). Copyright (c) 2026 Leandro F. Chaves.
+
+You can use Spotnote in any app, including closed-source ones. If you distribute a copy or a modified
+version, keep the copyright and license notices and make the source of Spotnote's files, with your
+changes, available under the same license. Versions up to 0.8.0 were released under MIT.

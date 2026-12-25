@@ -42,6 +42,8 @@ agents and useful to people too.
 - Never log or return the webhook URL, token, signing secret or note text.
 - A change to the payload updates `docs/payload.md` and the JSON Schema in the same pull request.
 - Never remove or loosen a test to make the checks pass.
+- Every file in `src/` starts with the license header, right after `'use client'` where there is one.
+  Copy it from a neighboring file.
 - Code, comments, docs and commits are in English. Interface text lives in `src/widget/locales.ts`,
   in every locale.
 
@@ -58,5 +60,5 @@ Maintainers: releases are described in [docs/publishing.md](docs/publishing.md).
 
 ## License
 
-By contributing, you agree that your work is licensed under [MIT](LICENSE), like the rest of the
+By contributing, you agree that your work is licensed under [MPL-2.0](LICENSE), like the rest of the
 project.
